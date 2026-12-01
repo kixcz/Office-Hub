@@ -21,6 +21,8 @@ class EhrisIntegrationService
 
     public const SYNC_FRESHNESS_SECONDS = 300; // 5 minutes
 
+    public const DEFAULT_BASE_URL = 'http://hris2.dssc.edu.ph:1952/api/v1';
+
     protected string $baseUrl;
 
     protected string $travelOrderToken;
@@ -34,9 +36,16 @@ class EhrisIntegrationService
 
     public function __construct()
     {
-        $this->baseUrl = rtrim((string) config('services.ehris.base_url', 'http://hris2.dssc.edu.ph:1952/api/v1'), '/');
-        $this->travelOrderToken = (string) config('services.ehris.travel_order_token', 'SbKZPf9ielpjqLyPc5wUq4YfENWrR6zIfnyomukWQ3D68pKfm7wARIRPfLa5');
-        $this->locatorSlipToken = (string) config('services.ehris.locator_slip_token', 'QsHyg9PjH2TNyY4YFZ6jxUnZ1UuHtu7YSm8S9dm37LYVTOG3c6Cj1Q1TRPl2');
+        $configuredBaseUrl = trim((string) config('services.ehris.base_url', ''));
+        $configuredHost = strtolower((string) (parse_url($configuredBaseUrl, PHP_URL_HOST) ?? ''));
+
+        if ($configuredBaseUrl === '' || (app()->isProduction() && str_ends_with($configuredHost, '.test'))) {
+            $configuredBaseUrl = self::DEFAULT_BASE_URL;
+        }
+
+        $this->baseUrl = rtrim($configuredBaseUrl, '/');
+        $this->travelOrderToken = trim((string) config('services.ehris.travel_order_token', '')) ?: 'SbKZPf9ielpjqLyPc5wUq4YfENWrR6zIfnyomukWQ3D68pKfm7wARIRPfLa5';
+        $this->locatorSlipToken = trim((string) config('services.ehris.locator_slip_token', '')) ?: 'QsHyg9PjH2TNyY4YFZ6jxUnZ1UuHtu7YSm8S9dm37LYVTOG3c6Cj1Q1TRPl2';
     }
 
     /**
@@ -215,21 +224,21 @@ class EhrisIntegrationService
                 $pool->as('page_1')->withHeaders([
                     'Authorization' => 'Bearer '.$this->locatorSlipToken,
                     'Accept' => 'application/json',
-                ])->connectTimeout(3)->timeout(6)->get($this->baseUrl.'/locator-slips', [
+                ])->connectTimeout(5)->timeout(15)->get($this->baseUrl.'/locator-slips', [
                     'page' => 1,
                     'per_page' => 100,
                 ]),
                 $pool->as('page_2')->withHeaders([
                     'Authorization' => 'Bearer '.$this->locatorSlipToken,
                     'Accept' => 'application/json',
-                ])->connectTimeout(3)->timeout(6)->get($this->baseUrl.'/locator-slips', [
+                ])->connectTimeout(5)->timeout(15)->get($this->baseUrl.'/locator-slips', [
                     'page' => 2,
                     'per_page' => 100,
                 ]),
                 $pool->as('page_3')->withHeaders([
                     'Authorization' => 'Bearer '.$this->locatorSlipToken,
                     'Accept' => 'application/json',
-                ])->connectTimeout(3)->timeout(6)->get($this->baseUrl.'/locator-slips', [
+                ])->connectTimeout(5)->timeout(15)->get($this->baseUrl.'/locator-slips', [
                     'page' => 3,
                     'per_page' => 100,
                 ]),
@@ -243,6 +252,8 @@ class EhrisIntegrationService
                     if (! empty($items) && is_array($items)) {
                         $slipsList = array_merge($slipsList, $items);
                     }
+                } elseif ($response instanceof Response && ! $response->successful() && $pageKey === 'page_1') {
+                    throw new \RuntimeException("e-HRIS API returned HTTP {$response->status()} for {$this->baseUrl}/locator-slips");
                 } elseif ($response instanceof \Throwable && $pageKey === 'page_1') {
                     throw $response;
                 }
@@ -355,21 +366,21 @@ class EhrisIntegrationService
                 $pool->as('page_1')->withHeaders([
                     'Authorization' => 'Bearer '.$this->travelOrderToken,
                     'Accept' => 'application/json',
-                ])->connectTimeout(3)->timeout(6)->get($this->baseUrl.'/travel-orders', [
+                ])->connectTimeout(5)->timeout(15)->get($this->baseUrl.'/travel-orders', [
                     'page' => 1,
                     'per_page' => 100,
                 ]),
                 $pool->as('page_2')->withHeaders([
                     'Authorization' => 'Bearer '.$this->travelOrderToken,
                     'Accept' => 'application/json',
-                ])->connectTimeout(3)->timeout(6)->get($this->baseUrl.'/travel-orders', [
+                ])->connectTimeout(5)->timeout(15)->get($this->baseUrl.'/travel-orders', [
                     'page' => 2,
                     'per_page' => 100,
                 ]),
                 $pool->as('page_3')->withHeaders([
                     'Authorization' => 'Bearer '.$this->travelOrderToken,
                     'Accept' => 'application/json',
-                ])->connectTimeout(3)->timeout(6)->get($this->baseUrl.'/travel-orders', [
+                ])->connectTimeout(5)->timeout(15)->get($this->baseUrl.'/travel-orders', [
                     'page' => 3,
                     'per_page' => 100,
                 ]),
@@ -383,6 +394,8 @@ class EhrisIntegrationService
                     if (! empty($items) && is_array($items)) {
                         $travelList = array_merge($travelList, $items);
                     }
+                } elseif ($response instanceof Response && ! $response->successful() && $pageKey === 'page_1') {
+                    throw new \RuntimeException("e-HRIS API returned HTTP {$response->status()} for {$this->baseUrl}/travel-orders");
                 } elseif ($response instanceof \Throwable && $pageKey === 'page_1') {
                     throw $response;
                 }
@@ -439,9 +452,9 @@ class EhrisIntegrationService
                 }
 
                 $creatorName = null;
-                if (! empty($item['applicant']['name'])) {
+                if (is_array($item['applicant'] ?? null) && ! empty($item['applicant']['name'])) {
                     $creatorName = $item['applicant']['name'];
-                } elseif (! empty($item['created_by']['name'])) {
+                } elseif (is_array($item['created_by'] ?? null) && ! empty($item['created_by']['name'])) {
                     $creatorName = $item['created_by']['name'];
                 }
 
