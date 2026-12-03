@@ -79,7 +79,7 @@ class FacultyAttendanceController extends Controller
 
         // Fetch all summaries and all weekly sessions once (eliminating duplicate filtered + unfiltered queries)
         $allSummariesQuery = FacultyAttendanceSummary::with([
-            'faculty:id,first_name,last_name,email,profile_picture,academic_rank,employment_type,spreadsheet_name,program_id,employment_start_date,employment_end_date,teaching_assignment_effective_from,teaching_assignment_effective_until',
+            'faculty:id,first_name,last_name,email,profile_picture,academic_rank,employment_type,spreadsheet_name,spreadsheet_aliases,program_id,employment_start_date,employment_end_date,teaching_assignment_effective_from,teaching_assignment_effective_until',
             'faculty.program:id,code,name',
         ])
             ->orderBy('instructor_name');
@@ -412,10 +412,13 @@ class FacultyAttendanceController extends Controller
         FacultyAttendanceSummary::where('instructor_name', $validated['instructor_name'])
             ->update(['faculty_id' => $validated['faculty_id']]);
 
-        Faculty::where('id', $validated['faculty_id'])
-            ->update(['spreadsheet_name' => $validated['instructor_name']]);
+        $faculty = Faculty::find($validated['faculty_id']);
+        if ($faculty) {
+            $faculty->addSpreadsheetAlias($validated['instructor_name']);
+            $faculty->linkRecordsForAliases();
+        }
 
-        return redirect()->back()->with('success', 'Faculty profile linked successfully.');
+        return redirect()->back()->with('success', 'Faculty profile linked and spreadsheet alias saved.');
     }
 
     public function updateFacultyName(Request $request): RedirectResponse
@@ -438,8 +441,10 @@ class FacultyAttendanceController extends Controller
         FacultyAttendance::where('instructor_name', $oldName)->update($summaryUpdates);
 
         if (! empty($validated['faculty_id'])) {
-            Faculty::where('id', $validated['faculty_id'])
-                ->update(['spreadsheet_name' => $newName]);
+            $faculty = Faculty::find($validated['faculty_id']);
+            if ($faculty) {
+                $faculty->addSpreadsheetAlias($newName);
+            }
         }
 
         return redirect()->back()->with('success', "Faculty name updated to '{$newName}'.");

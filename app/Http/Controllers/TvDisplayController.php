@@ -8,6 +8,7 @@ use App\Models\Announcement;
 use App\Models\College;
 use App\Models\CustomContentSlide;
 use App\Models\Faculty;
+use App\Models\FacultyAttendance;
 use App\Models\FacultyAttendanceSummary;
 use App\Models\LocatorSlip;
 use App\Models\Meeting;
@@ -33,6 +34,15 @@ use Inertia\Inertia;
 
 class TvDisplayController extends Controller
 {
+    /**
+     * Invalidate all cached TV display payloads immediately (called when submissions/compliance change).
+     */
+    public static function bustCache(): void
+    {
+        $current = (int) Cache::get('tv_display_cache_version', 1);
+        Cache::forever('tv_display_cache_version', $current + 1);
+    }
+
     public function index($displayId = null)
     {
         $now = Carbon::now();
@@ -51,7 +61,8 @@ class TvDisplayController extends Controller
         $displayKey = $device ? (string) $device->id : ($displayId ?: 'default');
         $tz = config('services.room_schedule.timezone', 'Asia/Manila');
         $today = Carbon::now($tz)->toDateString();
-        $cacheKey = 'tv_display_payload_v4_'.$displayKey.'_'.$today;
+        $cacheVer = (int) Cache::get('tv_display_cache_version', 1);
+        $cacheKey = 'tv_display_payload_v4_'.$cacheVer.'_'.$displayKey.'_'.$today;
 
         // Cache the entire display payload for 60 seconds (keeps TV in sync with latest locator slips & travel orders)
         try {
@@ -76,7 +87,8 @@ class TvDisplayController extends Controller
         $displayKey = $device ? (string) $device->id : ($displayId ?: 'default');
         $tz = config('services.room_schedule.timezone', 'Asia/Manila');
         $today = Carbon::now($tz)->toDateString();
-        $cacheKey = 'tv_display_payload_v4_'.$displayKey.'_'.$today;
+        $cacheVer = (int) Cache::get('tv_display_cache_version', 1);
+        $cacheKey = 'tv_display_payload_v4_'.$cacheVer.'_'.$displayKey.'_'.$today;
 
         try {
             $payload = Cache::remember($cacheKey, 60, function () use ($device, $displayId) {
@@ -406,35 +418,16 @@ class TvDisplayController extends Controller
         $slides = $interleavedSlides;
 
         // Data for Slide 1 (Daily Overview) - Filtered strictly by College or Campus-Wide (unspecified college)
-        $activeAnnouncements = Announcement::with(['author.faculty'])
-            ->where('status', 'active')
-            ->where(function ($q) use ($targetCollegeCode, $collegeId) {
-                if ($targetCollegeCode || $collegeId) {
-                    $q->where(function ($cq) use ($targetCollegeCode, $collegeId) {
-                        if ($targetCollegeCode) {
-                            $cq->where('college_code', $targetCollegeCode);
-                        }
-                        if ($collegeId) {
-                            $cq->orWhere('college_id', $collegeId);
-                        }
-                    })
-                        ->orWhere(function ($allQ) {
-                            // Truly campus-wide announcements have no specific college assigned
-                            $allQ->whereNull('college_code')
-                                ->whereNull('college_id')
-                                ->orWhere('college_code', '')
-                                ->orWhere('college_code', 'ALL')
-                                ->orWhere('college_code', 'INSTITUTION');
-                        });
-                } else {
-                    $q->whereNull('college_code')
-                        ->orWhere('college_code', '')
-                        ->orWhere('college_code', 'ALL')
-                        ->orWhere('college_code', 'INSTITUTION');
-                }
-            })
-            ->latest()
-            ->get();
+        $announcementsQuery = Announcement::with(['author.faculty'])
+            ->where('status', 'active');
+
+        if ($targetCollegeCode || $collegeId) {
+            $announcementsQuery->forCollege($collegeId ? (int) $collegeId : null, $targetCollegeCode, includeInstitutionWide: true);
+        } else {
+            $announcementsQuery->institutionWide();
+        }
+
+        $activeAnnouncements = $announcementsQuery->latest()->get();
 
         $meetingsToday = Meeting::where('date', $today)
             ->where(function ($q) use ($collegeId) {
@@ -539,7 +532,7 @@ class TvDisplayController extends Controller
             })
             ->orderBy('due_date')->take(5)->get();
 
-        // Data for Slide 3 (Compliance) - Scoped to College
+        // Data for Slide 3 (Compliance) - Scoped to College (obligation-based denominator)
         $requirements = Requirement::where(function ($q) use ($collegeId) {
             if ($collegeId) {
                 $q->where('college_id', $collegeId)
@@ -548,10 +541,8 @@ class TvDisplayController extends Controller
         })
             ->with([
                 'submissions' => function ($q) use ($collegeId) {
-                    $q->where(function ($sq) {
-                        $sq->whereNotNull('submitted_at')
-                            ->orWhereIn('submission_state', ['submitted_on_time', 'submitted_late']);
-                    })
+                    $q->applicable()
+                        ->complied()
                         ->when($collegeId, function ($sq) use ($collegeId) {
                             $sq->whereHas('faculty.program', fn ($pq) => $pq->where('college_id', $collegeId));
                         })
@@ -560,15 +551,25 @@ class TvDisplayController extends Controller
             ])
             ->withCount([
                 'submissions' => function ($q) use ($collegeId) {
-                    $q->when($collegeId, function ($sq) use ($collegeId) {
-                        $sq->whereHas('faculty.program', fn ($pq) => $pq->where('college_id', $collegeId));
-                    });
+                    $q->applicable()
+                        ->when($collegeId, function ($sq) use ($collegeId) {
+                            $sq->whereHas('faculty.program', fn ($pq) => $pq->where('college_id', $collegeId));
+                        });
                 },
                 'submissions as complied_submissions_count' => function ($q) use ($collegeId) {
-                    $q->where(function ($sq) {
-                        $sq->whereNotNull('submitted_at')
-                            ->orWhereIn('submission_state', ['submitted_on_time', 'submitted_late']);
-                    })
+                    $q->applicable()
+                        ->complied()
+                        ->when($collegeId, function ($sq) use ($collegeId) {
+                            $sq->whereHas('faculty.program', fn ($pq) => $pq->where('college_id', $collegeId));
+                        });
+                },
+                'submissions as approved_submissions_count' => function ($q) use ($collegeId) {
+                    $q->applicable()
+                        ->where(function ($aq) {
+                            $aq->where('workflow_status', Submission::WORKFLOW_APPROVED)
+                                ->orWhere('status', 'approved')
+                                ->orWhere('reviewer_status', 'Verified');
+                        })
                         ->when($collegeId, function ($sq) use ($collegeId) {
                             $sq->whereHas('faculty.program', fn ($pq) => $pq->where('college_id', $collegeId));
                         });
@@ -578,10 +579,13 @@ class TvDisplayController extends Controller
 
         $totalSubmissions = (int) $requirements->sum('submissions_count');
         $compliedSubmissions = (int) $requirements->sum('complied_submissions_count');
+        $approvedSubmissions = (int) $requirements->sum('approved_submissions_count');
         $overallCompliance = $totalSubmissions > 0 ? round(($compliedSubmissions / $totalSubmissions) * 100, 1) : 0;
+        $overallApprovalRate = $totalSubmissions > 0 ? round(($approvedSubmissions / $totalSubmissions) * 100, 1) : 0;
 
         $complianceSummary = $requirements->map(function ($r) {
             $submittedFaculty = $r->submissions
+                ->sortBy(fn ($s) => $s->effectiveSubmittedAt()?->timestamp ?? PHP_INT_MAX)
                 ->map(fn ($s) => $s->faculty)
                 ->filter()
                 ->unique('id')
@@ -595,21 +599,29 @@ class TvDisplayController extends Controller
 
             $total = (int) $r->submissions_count;
             $complied = (int) $r->complied_submissions_count;
+            $approved = (int) $r->approved_submissions_count;
             $rate = $total > 0 ? round(($complied / $total) * 100, 1) : 0;
+            $approvalRate = $total > 0 ? round(($approved / $total) * 100, 1) : 0;
 
             return [
                 'id' => $r->id,
                 'title' => $r->title,
                 'category' => $r->category ?: 'Academic Deliverable',
+                'submission_scope' => $r->submission_scope ?: Requirement::SCOPE_PER_FACULTY,
+                'scope_label' => $r->scopeLabel(),
+                'exam_period' => $r->exam_period,
                 'due_date' => $r->due_date ? Carbon::parse($r->due_date)->format('M d, Y') : 'No deadline',
                 'total' => $total,
                 'complied' => $complied,
+                'approved' => $approved,
                 'rate' => $rate,
+                'approval_rate' => $approvalRate,
                 'submitted_faculty' => $submittedFaculty,
             ];
         });
 
         $submissions = Submission::with('requirement', 'faculty.program')
+            ->applicable()
             ->whereHas('requirement', function ($rq) use ($collegeId) {
                 if ($collegeId) {
                     $rq->where('college_id', $collegeId)
@@ -621,7 +633,7 @@ class TvDisplayController extends Controller
             })
             ->get();
 
-        $pendingOutputs = $submissions->filter(fn ($s) => ! $s->submitted_at && $s->submission_state !== 'submitted_on_time' && $s->submission_state !== 'submitted_late' && $s->submission_state !== 'excused')->sortBy(fn ($s) => Carbon::parse($s->requirement->due_date)->timestamp)->take(6)->map(function ($s) use ($now) {
+        $pendingOutputs = $submissions->filter(fn ($s) => ! $s->isComplied() && $s->submission_state !== 'excused')->sortBy(fn ($s) => Carbon::parse($s->requirement->due_date)->timestamp)->take(6)->map(function ($s) use ($now) {
             $dueDate = Carbon::parse($s->requirement->due_date);
 
             return [
@@ -635,18 +647,34 @@ class TvDisplayController extends Controller
             ];
         })->values();
 
-        $overdueCount = $submissions->filter(fn ($s) => ! $s->submitted_at && $s->submission_state === 'overdue')->count();
-        $pendingCount = $submissions->filter(fn ($s) => ! $s->submitted_at && in_array($s->submission_state, ['pending', null]))->count();
-        $dueThisWeekCount = $submissions->filter(fn ($s) => ! $s->submitted_at && in_array($s->submission_state, ['pending', null]) && Carbon::parse($s->requirement->due_date)->isCurrentWeek())->count();
+        $overdueCount = $submissions->filter(fn ($s) => ! $s->isComplied() && $s->submission_state === 'overdue')->count();
+        $pendingCount = $submissions->filter(fn ($s) => ! $s->isComplied() && in_array($s->submission_state, ['pending', null]))->count();
+        $dueThisWeekCount = $submissions->filter(fn ($s) => ! $s->isComplied() && in_array($s->submission_state, ['pending', null]) && Carbon::parse($s->requirement->due_date)->isCurrentWeek())->count();
 
-        // Data for Slide 4 (Performance & Recognition) - Filtered to Current College
-        $programs = Program::with('faculties.submissions.requirement')
+        // Data for Slide 4 (Performance & Recognition) - Filtered strictly to Current College & DB records
+        $collegeRequirementIds = $requirements->pluck('id')->all();
+
+        $programs = Program::with([
+            'faculties.submissions' => function ($sq) use ($collegeRequirementIds) {
+                if (! empty($collegeRequirementIds)) {
+                    $sq->applicable()->whereIn('requirement_id', $collegeRequirementIds);
+                } else {
+                    $sq->whereRaw('1 = 0');
+                }
+            },
+            'faculties.submissions.requirement',
+        ])
             ->when($collegeId, function ($q) use ($collegeId) {
                 $q->where('college_id', $collegeId);
             })
             ->get();
+
         $programsData = [];
         $facultyData = [];
+        $totalCollegeSubmissions = 0;
+        $totalCollegeOnTime = 0;
+        $fullySubmittedFacultyCount = 0;
+        $fullyCompliantFacultyCount = 0;
 
         foreach ($programs as $p) {
             $pTotal = 0;
@@ -655,26 +683,75 @@ class TvDisplayController extends Controller
             foreach ($p->faculties as $f) {
                 $fTotal = 0;
                 $fComplied = 0;
+                $fApproved = 0;
+                $fFullyCompliantChecks = 0;
                 $fOnTime = 0;
                 $fOverdue = 0;
+                $fOnTimeSecondsEarlySum = 0;
+                $fOnTimeSecondsCount = 0;
+                $fEarliestOnTimeAt = null;
+                $fEarliestCompliedAt = null;
+                $timeline = [];
 
                 foreach ($f->submissions as $s) {
                     $pTotal++;
                     $fTotal++;
-                    $dueDate = $s->requirement ? Carbon::parse($s->requirement->due_date) : $now;
-                    if ($s->submitted_at || in_array($s->submission_state, ['submitted_on_time', 'submitted_late'])) {
+                    $totalCollegeSubmissions++;
+                    $dueDate = $s->effectiveDueDate() ?? ($s->requirement ? Carbon::parse($s->requirement->due_date) : $now);
+                    $isComplied = $s->isComplied();
+                    $isApproved = $s->isApproved();
+                    $requiresApproval = (bool) ($s->requirement?->requires_approval ?? true);
+                    $effectiveSubmittedAt = $s->effectiveSubmittedAt();
+                    $isOnTime = false;
+
+                    if ($isApproved) {
+                        $fApproved++;
+                    }
+                    if ($requiresApproval ? $isApproved : $isComplied) {
+                        $fFullyCompliantChecks++;
+                    }
+
+                    if ($isComplied) {
                         $pComplied++;
                         $fComplied++;
-                        if ($s->submission_state === 'submitted_on_time' || ($s->submitted_at && ! Carbon::parse($s->submitted_at)->greaterThan($dueDate))) {
+                        if ($effectiveSubmittedAt && ($fEarliestCompliedAt === null || $effectiveSubmittedAt->lessThan($fEarliestCompliedAt))) {
+                            $fEarliestCompliedAt = $effectiveSubmittedAt->copy();
+                        }
+                        if (! $s->is_late && ($s->submission_state === 'submitted_on_time' || ($effectiveSubmittedAt && ! $effectiveSubmittedAt->greaterThan($dueDate)))) {
                             $pOnTime++;
                             $fOnTime++;
+                            $totalCollegeOnTime++;
+                            $isOnTime = true;
+
+                            if ($effectiveSubmittedAt) {
+                                $fOnTimeSecondsEarlySum += max(0, $dueDate->timestamp - $effectiveSubmittedAt->timestamp);
+                                $fOnTimeSecondsCount++;
+                                if ($fEarliestOnTimeAt === null || $effectiveSubmittedAt->lessThan($fEarliestOnTimeAt)) {
+                                    $fEarliestOnTimeAt = $effectiveSubmittedAt->copy();
+                                }
+                            }
                         }
-                    } elseif ($s->submission_state === 'overdue') {
+                    } elseif ($s->is_overdue || $s->submission_state === 'overdue' || $now->greaterThan($dueDate)) {
                         $fOverdue++;
                     }
+
+                    $timeline[] = [
+                        'due_ts' => $dueDate->timestamp,
+                        'complied' => $isComplied ? 1 : 0,
+                        'on_time' => $isOnTime ? 1 : 0,
+                    ];
                 }
 
                 if ($fTotal > 0) {
+                    $isFullySubmitted = $fComplied === $fTotal;
+                    $isFullyCompliant = $fFullyCompliantChecks === $fTotal;
+                    if ($isFullySubmitted) {
+                        $fullySubmittedFacultyCount++;
+                    }
+                    if ($isFullyCompliant) {
+                        $fullyCompliantFacultyCount++;
+                    }
+
                     $facultyData[] = [
                         'id' => $f->id,
                         'name' => $f->first_name.' '.$f->last_name,
@@ -682,32 +759,45 @@ class TvDisplayController extends Controller
                         'program' => $p->code,
                         'total' => $fTotal,
                         'complied' => $fComplied,
+                        'approved' => $fApproved,
                         'on_time' => $fOnTime,
                         'on_time_rate' => round(($fOnTime / $fTotal) * 100, 1),
                         'compliance_rate' => round(($fComplied / $fTotal) * 100, 1),
+                        'approval_rate' => round(($fApproved / $fTotal) * 100, 1),
+                        'is_fully_submitted' => $isFullySubmitted,
+                        'is_fully_compliant' => $isFullyCompliant,
                         'overdue_count' => $fOverdue,
+                        'avg_seconds_early' => $fOnTimeSecondsCount > 0 ? ($fOnTimeSecondsEarlySum / $fOnTimeSecondsCount) : -1,
+                        'earliest_on_time_ts' => $fEarliestOnTimeAt ? $fEarliestOnTimeAt->timestamp : PHP_INT_MAX,
+                        'earliest_on_time_label' => $fEarliestOnTimeAt ? $fEarliestOnTimeAt->format('M d, h:i A') : null,
+                        'earliest_complied_ts' => $fEarliestCompliedAt ? $fEarliestCompliedAt->timestamp : PHP_INT_MAX,
+                        'timeline' => $timeline,
                     ];
                 }
             }
-            if ($pTotal > 0) {
+
+            if ($pTotal > 0 && $pComplied > 0) {
                 $programsData[] = [
                     'id' => $p->id,
                     'code' => $p->code,
                     'name' => $p->name,
+                    'total' => $pTotal,
+                    'complied' => $pComplied,
+                    'on_time' => $pOnTime,
                     'on_time_rate' => round(($pOnTime / $pTotal) * 100, 1),
                     'compliance_rate' => round(($pComplied / $pTotal) * 100, 1),
                 ];
             }
         }
 
-        // Add remaining faculties for this college if needed
-        $existingNames = collect($facultyData)->pluck('name')->all();
+        // Add remaining faculties for this college (for Slide 3/4 denominator counts)
+        $existingIds = collect($facultyData)->pluck('id')->all();
         $remainingFaculties = Faculty::with('program')
             ->when($collegeId, function ($q) use ($collegeId) {
                 $q->whereHas('program', fn ($pq) => $pq->where('college_id', $collegeId));
             })
             ->get()
-            ->reject(fn ($fac) => in_array($fac->first_name.' '.$fac->last_name, $existingNames));
+            ->reject(fn ($fac) => in_array($fac->id, $existingIds, true));
 
         foreach ($remainingFaculties as $rf) {
             $facultyData[] = [
@@ -721,6 +811,11 @@ class TvDisplayController extends Controller
                 'on_time_rate' => 0,
                 'compliance_rate' => 0,
                 'overdue_count' => 0,
+                'avg_seconds_early' => -1,
+                'earliest_on_time_ts' => PHP_INT_MAX,
+                'earliest_on_time_label' => null,
+                'earliest_complied_ts' => PHP_INT_MAX,
+                'timeline' => [],
             ];
         }
 
@@ -752,10 +847,20 @@ class TvDisplayController extends Controller
             return $item;
         });
 
-        // Top 5 faculty for Slide 3 (only faculty with actual submitted items)
+        // Reusable exact timestamp-aware comparator for On-Time faculty ranking
+        $compareOnTimeRank = static function (array $a, array $b): int {
+            return ($b['on_time_rate'] <=> $a['on_time_rate'])
+                ?: ($b['on_time'] <=> $a['on_time'])
+                ?: ($b['avg_seconds_early'] <=> $a['avg_seconds_early'])
+                ?: ($a['earliest_on_time_ts'] <=> $b['earliest_on_time_ts'])
+                ?: ($b['compliance_rate'] <=> $a['compliance_rate'])
+                ?: strcmp((string) $a['name'], (string) $b['name']);
+        };
+
+        // Top 5 faculty for Slide 3 (ranked by on-time rate, then earliest exact submission timestamp)
         $slide3TopFaculty = collect($facultyData)
             ->filter(fn ($f) => $f['complied'] > 0)
-            ->sortByDesc('on_time_rate')
+            ->sort($compareOnTimeRank)
             ->take(5)
             ->values()
             ->map(function ($f, $i) {
@@ -766,6 +871,7 @@ class TvDisplayController extends Controller
                     'program' => $f['program'],
                     'score' => "{$f['complied']} / {$f['total']}",
                     'rate' => $f['on_time_rate'],
+                    'submitted_time' => $f['earliest_on_time_label'],
                 ];
             })
             ->all();
@@ -779,7 +885,7 @@ class TvDisplayController extends Controller
             ->map(function ($f) use ($submissions) {
                 // Find next due requirement for this faculty
                 $nextSub = $submissions->where('faculty.id', $f['id'])
-                    ->filter(fn ($s) => ! $s->submitted_at)
+                    ->filter(fn ($s) => ! $s->isComplied())
                     ->sortBy(fn ($s) => Carbon::parse($s->requirement->due_date)->timestamp)
                     ->first();
 
@@ -803,47 +909,32 @@ class TvDisplayController extends Controller
             })
             ->all();
 
-        $topPrograms = collect($programsData)->sortByDesc('on_time_rate')->take(3)->values();
-        $topFaculty = collect($facultyData)->sortByDesc('on_time_rate')->take(5)->values();
-        $zeroOverdueFaculty = collect($facultyData)->filter(fn ($f) => $f['overdue_count'] === 0 && $f['compliance_rate'] > 0)->count();
+        $topPrograms = collect($programsData)
+            ->sortByDesc(fn ($p) => ($p['on_time_rate'] * 1000) + $p['compliance_rate'])
+            ->take(3)
+            ->values();
 
-        // Compute different recognition criteria categories (On-Time, Compliance, Improvement, Attendance from Spreadsheet)
+        $topFaculty = collect($facultyData)
+            ->filter(fn ($f) => $f['complied'] > 0)
+            ->sort($compareOnTimeRank)
+            ->take(5)
+            ->values();
+
+        $totalCollegeFacultyCount = count($facultyData);
+        $zeroOverdueFaculty = collect($facultyData)
+            ->filter(fn ($f) => $f['complied'] > 0 && $f['overdue_count'] === 0)
+            ->count();
+        $collegeOnTimeRate = $totalCollegeSubmissions > 0
+            ? round(($totalCollegeOnTime / $totalCollegeSubmissions) * 100, 1)
+            : 0;
+
+        // Keep classroom monitoring summary for Slide 6
         $monitoringSummary = $this->fetchClassroomMonitoringSummary();
-        $attendanceRecords = $monitoringSummary['records'] ?? [];
 
-        // Map attendance to faculty list
-        $attendanceMap = collect($attendanceRecords)->keyBy(fn ($r) => strtolower(trim($r['instructor'])));
-
-        $facultyWithAttendance = collect($facultyData)->map(function ($f) use ($attendanceMap) {
-            $cleanName = strtolower(trim($f['name']));
-            $att = $attendanceMap->get($cleanName);
-            if (! $att) {
-                // Try fuzzy/partial match
-                foreach ($attendanceMap as $name => $record) {
-                    if (str_contains($cleanName, $name) || str_contains($name, $cleanName)) {
-                        $att = $record;
-                        break;
-                    }
-                }
-            }
-
-            $present = $att['present'] ?? 0;
-            $absent = $att['absent'] ?? 0;
-            $late = $att['late'] ?? 0;
-            $totalClasses = $present + $absent;
-            $attRate = $totalClasses > 0 ? round(($present / $totalClasses) * 100, 1) : ($present > 0 ? 100 : 0);
-
-            $f['attendance_present'] = $present;
-            $f['attendance_absent'] = $absent;
-            $f['attendance_late'] = $late;
-            $f['attendance_rate'] = $attRate;
-
-            return $f;
-        });
-
-        // 1. On-time submission rate leaderboard
-        $onTimeLeaders = $facultyWithAttendance
-            ->sortByDesc(fn ($f) => $f['on_time_rate'] * 1000 + $f['compliance_rate'])
+        // 1. On-time submission rate leaderboard (DB-only: ranked by rate, count, then earliest submission timestamp)
+        $onTimeLeaders = collect($facultyData)
+            ->filter(fn ($f) => $f['on_time'] > 0 && $f['on_time_rate'] > 0)
+            ->sort($compareOnTimeRank)
             ->take(5)
             ->values()
             ->map(fn ($f) => [
@@ -852,13 +943,24 @@ class TvDisplayController extends Controller
                 'program' => $f['program'],
                 'value' => $f['on_time_rate'].'%',
                 'progress' => $f['on_time_rate'],
-                'subtext' => 'on time',
+                'subtext' => $f['earliest_on_time_label']
+                    ? "{$f['on_time']}/{$f['total']} on time · {$f['earliest_on_time_label']}"
+                    : "{$f['on_time']}/{$f['total']} on time",
                 'metric_label' => 'On-Time Rate',
-            ]);
+            ])
+            ->all();
 
-        // 2. Compliance rate leaderboard
-        $complianceLeaders = $facultyWithAttendance
-            ->sortByDesc(fn ($f) => $f['compliance_rate'] * 1000 + $f['on_time_rate'])
+        // 2. Compliance rate leaderboard (DB-only: ranked by rate, count, then earliest submission timestamp)
+        $complianceLeaders = collect($facultyData)
+            ->filter(fn ($f) => $f['complied'] > 0 && $f['compliance_rate'] > 0)
+            ->sort(static function (array $a, array $b): int {
+                return ($b['compliance_rate'] <=> $a['compliance_rate'])
+                    ?: ($b['complied'] <=> $a['complied'])
+                    ?: ($b['on_time_rate'] <=> $a['on_time_rate'])
+                    ?: ($b['avg_seconds_early'] <=> $a['avg_seconds_early'])
+                    ?: ($a['earliest_complied_ts'] <=> $b['earliest_complied_ts'])
+                    ?: strcmp((string) $a['name'], (string) $b['name']);
+            })
             ->take(5)
             ->values()
             ->map(fn ($f) => [
@@ -867,65 +969,115 @@ class TvDisplayController extends Controller
                 'program' => $f['program'],
                 'value' => $f['compliance_rate'].'%',
                 'progress' => $f['compliance_rate'],
-                'subtext' => 'compliant',
+                'subtext' => $f['earliest_on_time_label']
+                    ? "{$f['complied']}/{$f['total']} submitted · {$f['earliest_on_time_label']}"
+                    : "{$f['complied']}/{$f['total']} submitted",
                 'metric_label' => 'Compliance Rate',
-            ]);
+            ])
+            ->all();
 
-        // 3. Improvement rate leaderboard (Simulated / Calculated based on semester progression and zero overdues)
-        $improvementLeaders = $facultyWithAttendance
-            ->sortByDesc(fn ($f) => ($f['on_time_rate'] * 0.6) + ($f['compliance_rate'] * 0.4) - ($f['overdue_count'] * 10))
+        // 3. Improvement rate leaderboard (DB-only: compares earlier vs. recent chronological submissions)
+        $improvementLeaders = collect($facultyData)
+            ->filter(fn ($f) => $f['complied'] > 0 && count($f['timeline'] ?? []) >= 2)
+            ->map(function ($f) {
+                $sorted = collect($f['timeline'])->sortBy('due_ts')->values();
+                $midpoint = (int) floor($sorted->count() / 2);
+                $earlier = $sorted->slice(0, $midpoint);
+                $recent = $sorted->slice($midpoint);
+
+                $earlierRate = $earlier->count() > 0
+                    ? ($earlier->sum('complied') / $earlier->count()) * 100
+                    : 0;
+                $recentRate = $recent->count() > 0
+                    ? ($recent->sum('complied') / $recent->count()) * 100
+                    : 0;
+
+                $delta = round($recentRate - $earlierRate, 1);
+
+                return array_merge($f, ['improvement_delta' => $delta]);
+            })
+            ->filter(fn ($f) => $f['improvement_delta'] > 0)
+            ->sortByDesc(fn ($f) => ($f['improvement_delta'] * 1000) + $f['compliance_rate'])
             ->take(5)
             ->values()
-            ->map(function ($f, $idx) {
-                // Progressive improvement percentage vs baseline
-                $impRate = max(5, round(min(28, ($f['on_time_rate'] * 0.25) + (15 - $idx * 2.5)), 1));
+            ->map(fn ($f) => [
+                'name' => $f['name'],
+                'photo_url' => $f['photo_url'],
+                'program' => $f['program'],
+                'value' => '+'.$f['improvement_delta'].'%',
+                'progress' => min(100, round($f['improvement_delta'])),
+                'subtext' => 'compliance growth',
+                'metric_label' => 'Improvement Rate',
+            ])
+            ->all();
 
-                return [
-                    'name' => $f['name'],
-                    'photo_url' => $f['photo_url'],
-                    'program' => $f['program'],
-                    'value' => '+'.$impRate.'%',
-                    'progress' => min(100, round($impRate * 3.5)),
-                    'subtext' => 'vs last sem',
-                    'metric_label' => 'Improvement Rate',
-                ];
-            });
+        // 4. Attendance Leaderboard (DB-only: strictly from faculty_attendances scoped to current college)
+        $attendanceLeaders = [];
+        if (Schema::hasTable('faculty_attendances')) {
+            $dbAttendanceRows = FacultyAttendance::with(['faculty.program'])
+                ->whereNotNull('faculty_id')
+                ->when($collegeId, function ($q) use ($collegeId) {
+                    $q->whereHas('faculty.program', fn ($pq) => $pq->where('college_id', $collegeId));
+                })
+                ->get(['faculty_id', 'status']);
 
-        // 4. Attendance Leaderboard (Based on Google Sheets data)
-        // Sort by present count descending, then lowest late/absent
-        $attendanceLeaders = collect($attendanceRecords)
-            ->sortByDesc(fn ($r) => ($r['present'] * 100) - ($r['absent'] * 20) - ($r['late'] * 5))
-            ->take(5)
-            ->values()
-            ->map(function ($r) use ($facultyWithAttendance) {
-                // Match photo and program if available
-                $cleanInstructor = strtolower(trim($r['instructor']));
-                $matchedFac = $facultyWithAttendance->first(function ($f) use ($cleanInstructor) {
-                    $name = strtolower(trim($f['name']));
+            $attendanceLeaders = $dbAttendanceRows
+                ->groupBy('faculty_id')
+                ->map(function ($rows) {
+                    $faculty = $rows->first()?->faculty;
+                    if (! $faculty) {
+                        return null;
+                    }
 
-                    return str_contains($cleanInstructor, $name) || str_contains($name, $cleanInstructor);
-                });
+                    $attended = 0;
+                    $missed = 0;
+                    foreach ($rows as $row) {
+                        $st = strtolower(trim((string) $row->status));
+                        if (in_array($st, ['present', 'online', 'late', 'on time', 'on-time'], true)) {
+                            $attended++;
+                        } elseif (in_array($st, ['absent', 'unattended'], true)) {
+                            $missed++;
+                        }
+                    }
 
-                $base = $r['present'] + $r['absent'];
-                $rate = $base > 0 ? round(($r['present'] / $base) * 100, 1) : 100;
+                    if ($attended <= 0) {
+                        return null;
+                    }
 
-                return [
-                    'name' => $r['instructor'],
-                    'photo_url' => $matchedFac['photo_url'] ?? null,
-                    'program' => $matchedFac['program'] ?? 'Faculty',
-                    'value' => $r['present'].' classes',
-                    'progress' => $rate,
-                    'subtext' => $rate.'% present',
-                    'metric_label' => 'Attendance (Spreadsheet)',
-                ];
-            });
+                    $den = $attended + $missed;
+                    $rate = $den > 0 ? round(($attended / $den) * 100, 1) : 100.0;
+
+                    return [
+                        'name' => trim($faculty->first_name.' '.$faculty->last_name),
+                        'photo_url' => $faculty->photo_url,
+                        'program' => $faculty->program?->code ?? 'N/A',
+                        'attended' => $attended,
+                        'total_checked' => $den,
+                        'rate' => $rate,
+                    ];
+                })
+                ->filter()
+                ->sortByDesc(fn ($item) => ($item['rate'] * 1000) + $item['attended'])
+                ->take(5)
+                ->values()
+                ->map(fn ($item) => [
+                    'name' => $item['name'],
+                    'photo_url' => $item['photo_url'],
+                    'program' => $item['program'],
+                    'value' => $item['rate'].'%',
+                    'progress' => $item['rate'],
+                    'subtext' => "{$item['attended']}/{$item['total_checked']} sessions",
+                    'metric_label' => 'Attendance Rate',
+                ])
+                ->all();
+        }
 
         $recognitionCategories = [
             [
                 'id' => 'on_time',
                 'title' => 'On-Time Submission',
                 'subtitle' => 'Top faculty with highest on-time submission rate',
-                'metric' => 'On-Time Submission Rate',
+                'metric' => 'On-Time Rate',
                 'leaders' => $onTimeLeaders,
             ],
             [
@@ -938,18 +1090,120 @@ class TvDisplayController extends Controller
             [
                 'id' => 'improvement',
                 'title' => 'Improvement Rate',
-                'subtitle' => 'Faculty with highest positive rate growth vs. last semester',
+                'subtitle' => 'Faculty with highest compliance growth across deadlines',
                 'metric' => 'Improvement Rate',
                 'leaders' => $improvementLeaders,
             ],
             [
                 'id' => 'attendance',
                 'title' => 'Classroom Attendance',
-                'subtitle' => 'Top instructors with highest attendance based on spreadsheet monitoring',
+                'subtitle' => 'Top faculty by verified classroom attendance records',
                 'metric' => 'Attendance Rate',
                 'leaders' => $attendanceLeaders,
             ],
         ];
+
+        // Recent Outputs Status for Slide 4 (100% DB-backed from college requirements)
+        $slide4RecentOutputs = $requirements
+            ->sortByDesc(fn ($r) => $r->due_date ? Carbon::parse($r->due_date)->timestamp : 0)
+            ->take(4)
+            ->values()
+            ->map(function ($r) use ($submissions) {
+                $total = (int) $r->submissions_count;
+                $complied = (int) $r->complied_submissions_count;
+                $reqSubs = $submissions->where('requirement_id', $r->id);
+                $overdue = $reqSubs->filter(fn ($s) => ! $s->submitted_at && $s->submission_state === 'overdue')->count();
+                $pending = max(0, $total - $complied - $overdue);
+
+                if ($total > 0 && $complied >= $total) {
+                    $statusLabel = 'Completed';
+                    $tone = 'emerald';
+                } elseif ($overdue > 0) {
+                    $statusLabel = "{$overdue} overdue";
+                    $tone = 'rose';
+                } elseif ($pending > 0) {
+                    $statusLabel = "{$pending} pending";
+                    $tone = 'blue';
+                } else {
+                    $statusLabel = 'No assignees';
+                    $tone = 'slate';
+                }
+
+                return [
+                    'id' => $r->id,
+                    'title' => $r->title,
+                    'category' => $r->category ?: 'Requirement',
+                    'due_date' => $r->due_date ? Carbon::parse($r->due_date)->format('M d, Y') : 'No deadline',
+                    'complied' => $complied,
+                    'total' => $total,
+                    'pending' => $pending,
+                    'overdue' => $overdue,
+                    'status_label' => $statusLabel,
+                    'tone' => $tone,
+                ];
+            })
+            ->all();
+
+        // Weekly Highlights for Slide 4 (100% DB-backed; empty until real data exists)
+        $slide4Highlights = [];
+        if ($topPrograms->isNotEmpty()) {
+            $bestProgram = $topPrograms->first();
+            $slide4Highlights[] = [
+                'id' => 'top_program',
+                'title' => $bestProgram['code'],
+                'subtitle' => 'Highest program on-time submission rate',
+                'badge' => $bestProgram['on_time_rate'].'%',
+                'tone' => 'emerald',
+                'icon' => 'trending',
+            ];
+        }
+        if ($fullyCompliantFacultyCount > 0) {
+            $fcPct = $totalCollegeFacultyCount > 0
+                ? round(($fullyCompliantFacultyCount / $totalCollegeFacultyCount) * 100)
+                : 100;
+            $slide4Highlights[] = [
+                'id' => 'fully_compliant_faculty',
+                'title' => $fullyCompliantFacultyCount.' fully compliant '.($fullyCompliantFacultyCount === 1 ? 'faculty' : 'faculty members'),
+                'subtitle' => 'All applicable submission obligations approved',
+                'badge' => $fcPct.'%',
+                'tone' => 'emerald',
+                'icon' => 'award',
+            ];
+        } elseif ($zeroOverdueFaculty > 0) {
+            $zeroPct = $totalCollegeFacultyCount > 0
+                ? round(($zeroOverdueFaculty / $totalCollegeFacultyCount) * 100)
+                : 100;
+            $slide4Highlights[] = [
+                'id' => 'zero_overdue',
+                'title' => $zeroOverdueFaculty.' faculty '.($zeroOverdueFaculty === 1 ? 'member' : 'members'),
+                'subtitle' => 'Submitted with zero overdue items',
+                'badge' => $zeroPct.'%',
+                'tone' => 'maroon',
+                'icon' => 'users',
+            ];
+        }
+        if (! empty($attendanceLeaders)) {
+            $bestAtt = $attendanceLeaders[0];
+            $slide4Highlights[] = [
+                'id' => 'top_attendance',
+                'title' => $bestAtt['name'],
+                'subtitle' => "Top recorded class attendance ({$bestAtt['program']})",
+                'badge' => $bestAtt['value'],
+                'tone' => 'blue',
+                'icon' => 'award',
+            ];
+        }
+        if (! empty($improvementLeaders)) {
+            $bestImp = $improvementLeaders[0];
+            $slide4Highlights[] = [
+                'id' => 'top_improvement',
+                'title' => $bestImp['name'],
+                'subtitle' => "Highest compliance growth ({$bestImp['program']})",
+                'badge' => $bestImp['value'],
+                'tone' => 'emerald',
+                'icon' => 'trending',
+            ];
+        }
 
         // Data for Slide 7 (Faculty Schedule) & Laboratory Peak Hours - Scoped to Current College
         $tz = config('services.room_schedule.timezone', 'Asia/Manila');
@@ -1219,11 +1473,17 @@ class TvDisplayController extends Controller
         }
         $allTrackerRequirements = Requirement::where(function ($q) use ($collegeId) {
             if ($collegeId) {
-                $q->whereNull('program_id')
+                $q->where('college_id', $collegeId)
                     ->orWhereHas('program', fn ($pq) => $pq->where('college_id', $collegeId));
             }
         })->orderBy('title')->get();
         $allTrackerSubmissions = Submission::with(['faculty.program', 'requirement'])
+            ->whereHas('requirement', function ($rq) use ($collegeId) {
+                if ($collegeId) {
+                    $rq->where('college_id', $collegeId)
+                        ->orWhereHas('program', fn ($pq) => $pq->where('college_id', $collegeId));
+                }
+            })
             ->when($collegeId, function ($q) use ($collegeId) {
                 $q->whereHas('faculty.program', fn ($pq) => $pq->where('college_id', $collegeId));
             })
@@ -1235,11 +1495,11 @@ class TvDisplayController extends Controller
             });
 
             $total = $progSubmissions->count();
-            $submitted = $progSubmissions->whereNotNull('submitted_at')->count();
+            $submitted = $progSubmissions->filter(fn ($s) => $s->isComplied())->count();
             $pending = 0;
             $overdue = 0;
 
-            foreach ($progSubmissions->whereNull('submitted_at') as $sub) {
+            foreach ($progSubmissions->reject(fn ($s) => $s->isComplied() || $s->submission_state === 'excused') as $sub) {
                 $dueDate = $sub->requirement ? Carbon::parse($sub->requirement->due_date) : $now;
                 if ($now->greaterThan($dueDate)) {
                     $overdue++;
@@ -1267,7 +1527,7 @@ class TvDisplayController extends Controller
         $trackerRequirementProgress = $allTrackerRequirements->take(6)->map(function ($req) use ($allTrackerSubmissions) {
             $reqSubs = $allTrackerSubmissions->where('requirement_id', $req->id);
             $total = $reqSubs->count();
-            $completed = $reqSubs->whereNotNull('submitted_at')->count();
+            $completed = $reqSubs->filter(fn ($s) => $s->isComplied())->count();
             $status = $total > 0 && $completed === $total ? 'Completed' : 'In Progress';
             $rate = $total > 0 ? round(($completed / $total) * 100) : 0;
 
@@ -1280,12 +1540,12 @@ class TvDisplayController extends Controller
             ];
         })->values()->toArray();
 
-        $trackerTotalCompleted = $allTrackerSubmissions->whereNotNull('submitted_at')->count();
+        $trackerTotalCompleted = $allTrackerSubmissions->filter(fn ($s) => $s->isComplied())->count();
         $trackerTotalSubmissions = $allTrackerSubmissions->count();
         $trackerTotalPending = 0;
         $trackerTotalOverdue = 0;
 
-        foreach ($allTrackerSubmissions->whereNull('submitted_at') as $sub) {
+        foreach ($allTrackerSubmissions->reject(fn ($s) => $s->isComplied() || $s->submission_state === 'excused') as $sub) {
             $dueDate = $sub->requirement ? Carbon::parse($sub->requirement->due_date) : $now;
             if ($now->greaterThan($dueDate)) {
                 $trackerTotalOverdue++;
@@ -1300,10 +1560,12 @@ class TvDisplayController extends Controller
             return $r->due_date && Carbon::parse($r->due_date)->greaterThanOrEqualTo($now->copy()->subDays(1));
         })->sortBy('due_date')->take(4)->map(function ($r) use ($now) {
             $d = Carbon::parse($r->due_date);
-            $diff = $now->diffInDays($d, false);
+            $diff = (int) $now->copy()->startOfDay()->diffInDays($d->copy()->startOfDay(), false);
             $badge = $diff < 0 ? 'Overdue' : ($diff <= 3 ? 'Due Soon' : 'Upcoming');
             $badgeColor = $diff < 0 ? 'rose' : ($diff <= 3 ? 'amber' : 'blue');
-            $daysLeft = $diff < 0 ? abs($diff).' days overdue' : ($diff === 0 ? 'Due Today' : "{$diff} days left");
+            $absDiff = abs($diff);
+            $unit = $absDiff === 1 ? 'day' : 'days';
+            $daysLeft = $diff < 0 ? "{$absDiff} {$unit} overdue" : ($diff === 0 ? 'Due Today' : "{$diff} {$unit} left");
 
             return [
                 'day' => $d->format('d'),
@@ -1346,7 +1608,7 @@ class TvDisplayController extends Controller
 
         $formatTaskForTv = function ($t) use ($now) {
             $dueCarbon = $t->due_date ? Carbon::parse($t->due_date) : null;
-            $diffDays = $dueCarbon ? $now->diffInDays($dueCarbon, false) : null;
+            $diffDays = $dueCarbon ? (int) $now->copy()->startOfDay()->diffInDays($dueCarbon->copy()->startOfDay(), false) : null;
             $isOverdue = $dueCarbon && $diffDays < 0 && $t->status !== 'completed';
 
             return [
@@ -1437,10 +1699,11 @@ class TvDisplayController extends Controller
                     $pmTotalReqs++;
                     $subDue = $sub->requirement && $sub->requirement->due_date ? Carbon::parse($sub->requirement->due_date) : $now;
 
-                    if ($sub->submitted_at) {
+                    $effectiveAt = $sub->effectiveSubmittedAt();
+                    if ($sub->isComplied()) {
                         $pmCompliedReqs++;
                         $fComplied++;
-                        if (! Carbon::parse($sub->submitted_at)->greaterThan($subDue)) {
+                        if ($sub->submission_state === 'submitted_on_time' || ($effectiveAt && ! $effectiveAt->greaterThan($subDue))) {
                             $pmOnTimeReqs++;
                             $fOnTime++;
                         }
@@ -1545,8 +1808,12 @@ class TvDisplayController extends Controller
                     'needs_attention' => $needsAttentionList,
                     'kpis' => [
                         'compliance_rate' => $overallCompliance,
+                        'approval_rate' => $overallApprovalRate,
                         'total_submissions' => $totalSubmissions,
                         'complied_submissions' => $compliedSubmissions,
+                        'approved_submissions' => $approvedSubmissions,
+                        'fully_submitted_faculty' => $fullySubmittedFacultyCount,
+                        'fully_compliant_faculty' => $fullyCompliantFacultyCount,
                         'pending_outputs' => $pendingCount,
                         'overdue_outputs' => $overdueCount,
                         'due_this_week' => $dueThisWeekCount,
@@ -1556,9 +1823,18 @@ class TvDisplayController extends Controller
                     'top_programs' => $topPrograms,
                     'top_faculty' => $topFaculty,
                     'recognition_categories' => $recognitionCategories,
+                    'recent_outputs' => $slide4RecentOutputs,
+                    'weekly_highlights' => $slide4Highlights,
                     'kpis' => [
-                        'college_on_time_rate' => $topPrograms->avg('on_time_rate') ? round($topPrograms->avg('on_time_rate'), 1) : 0,
+                        'college_on_time_rate' => $collegeOnTimeRate,
+                        'approval_rate' => $overallApprovalRate,
+                        'total_submissions' => $totalCollegeSubmissions,
+                        'complied_submissions' => $compliedSubmissions,
+                        'approved_submissions' => $approvedSubmissions,
+                        'fully_submitted_faculty' => $fullySubmittedFacultyCount,
+                        'fully_compliant_faculty' => $fullyCompliantFacultyCount,
                         'zero_overdue_faculty' => $zeroOverdueFaculty,
+                        'total_faculty' => $totalCollegeFacultyCount,
                     ],
                 ],
                 'slide5' => [
@@ -2491,7 +2767,15 @@ class TvDisplayController extends Controller
                     'top_programs' => [],
                     'top_faculty' => [],
                     'recognition_categories' => [],
-                    'kpis' => ['college_on_time_rate' => 100, 'zero_overdue_faculty' => 0],
+                    'recent_outputs' => [],
+                    'weekly_highlights' => [],
+                    'kpis' => [
+                        'college_on_time_rate' => 0,
+                        'total_submissions' => 0,
+                        'complied_submissions' => 0,
+                        'zero_overdue_faculty' => 0,
+                        'total_faculty' => 0,
+                    ],
                 ],
                 'slide5' => [
                     'facilities' => [],

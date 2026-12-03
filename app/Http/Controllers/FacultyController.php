@@ -286,15 +286,16 @@ class FacultyController extends Controller
         // 1. Workload & Room Schedules
         $fullName = $faculty->first_name.' '.$faculty->last_name;
         $lastName = $faculty->last_name;
+        $sheetAliases = $faculty->getSpreadsheetAliasesList();
 
         $schedules = RoomSchedule::query()
-            ->where(function ($q) use ($faculty, $fullName, $lastName) {
+            ->where(function ($q) use ($faculty, $fullName, $lastName, $sheetAliases) {
                 $q->where('faculty_id', $faculty->id)
                     ->orWhere('instructor', 'like', "%{$fullName}%")
                     ->orWhere('instructor', 'like', "%{$lastName}%");
 
-                if ($faculty->spreadsheet_name) {
-                    $q->orWhere('instructor', 'like', "%{$faculty->spreadsheet_name}%");
+                foreach ($sheetAliases as $alias) {
+                    $q->orWhere('instructor', 'like', "%{$alias}%");
                 }
             })
             ->orderBy('day_of_week')
@@ -416,13 +417,13 @@ class FacultyController extends Controller
 
         // 3. Class Monitoring Records
         $monitoringRecords = FacilityMonitoring::query()
-            ->where(function ($q) use ($faculty, $fullName, $lastName) {
+            ->where(function ($q) use ($faculty, $fullName, $lastName, $sheetAliases) {
                 $q->where('faculty_id', $faculty->id)
                     ->orWhere('instructor', 'like', "%{$fullName}%")
                     ->orWhere('instructor', 'like', "%{$lastName}%");
 
-                if ($faculty->spreadsheet_name) {
-                    $q->orWhere('instructor', 'like', "%{$faculty->spreadsheet_name}%");
+                foreach ($sheetAliases as $alias) {
+                    $q->orWhere('instructor', 'like', "%{$alias}%");
                 }
             })
             ->get();
@@ -451,19 +452,19 @@ class FacultyController extends Controller
         ];
 
         // 5. Attendance Records
-        $attendanceRecords = FacultyAttendance::where(function ($q) use ($faculty) {
+        $attendanceRecords = FacultyAttendance::where(function ($q) use ($faculty, $sheetAliases) {
             $q->where('faculty_id', $faculty->id)
                 ->orWhere('instructor_name', 'like', "%{$faculty->last_name}%");
-            if ($faculty->spreadsheet_name) {
-                $q->orWhere('instructor_name', 'like', "%{$faculty->spreadsheet_name}%");
+            foreach ($sheetAliases as $alias) {
+                $q->orWhere('instructor_name', 'like', "%{$alias}%");
             }
         })->orderByDesc('session_date')->get();
 
-        $attendanceSummary = FacultyAttendanceSummary::where(function ($q) use ($faculty) {
+        $attendanceSummary = FacultyAttendanceSummary::where(function ($q) use ($faculty, $sheetAliases) {
             $q->where('faculty_id', $faculty->id)
                 ->orWhere('instructor_name', 'like', "%{$faculty->last_name}%");
-            if ($faculty->spreadsheet_name) {
-                $q->orWhere('instructor_name', 'like', "%{$faculty->spreadsheet_name}%");
+            foreach ($sheetAliases as $alias) {
+                $q->orWhere('instructor_name', 'like', "%{$alias}%");
             }
         })->first();
 
@@ -531,6 +532,8 @@ class FacultyController extends Controller
             'first_name' => 'required|string|max:255',
             'last_name' => 'required|string|max:255',
             'spreadsheet_name' => 'nullable|string|max:255',
+            'spreadsheet_aliases' => 'nullable|array',
+            'spreadsheet_aliases.*' => 'nullable|string|max:255',
             'program_id' => 'required|exists:programs,id',
             'faculty_id' => 'nullable|string|max:255',
             'academic_rank' => 'nullable|string|max:255',
@@ -550,19 +553,23 @@ class FacultyController extends Controller
             $validated['profile_picture'] = $path;
         }
 
+        $normalizedAliases = Faculty::normalizeSpreadsheetAliases(
+            $request->input('spreadsheet_aliases'),
+            $validated['spreadsheet_name'] ?? null
+        );
+        $validated['spreadsheet_aliases'] = $normalizedAliases !== [] ? $normalizedAliases : null;
+        $validated['spreadsheet_name'] = $normalizedAliases[0] ?? null;
+
         $faculty = Faculty::create($validated);
 
-        // Auto-link any matching room schedules
+        // Auto-link any matching room schedules, monitoring, and attendance records
         $matchQuery = RoomSchedule::whereNull('faculty_id')
             ->where(function ($q) use ($faculty): void {
                 $q->where('instructor', 'like', "%{$faculty->first_name}%{$faculty->last_name}%")
                     ->orWhere('instructor', 'like', "%{$faculty->last_name}%");
-
-                if ($faculty->spreadsheet_name) {
-                    $q->orWhere('instructor', 'like', "%{$faculty->spreadsheet_name}%");
-                }
             });
         $matchQuery->update(['faculty_id' => $faculty->id]);
+        $faculty->linkRecordsForAliases();
 
         ComplianceService::syncPendingSubmissions();
 
@@ -595,6 +602,8 @@ class FacultyController extends Controller
             'first_name' => 'required|string|max:255',
             'last_name' => 'required|string|max:255',
             'spreadsheet_name' => 'nullable|string|max:255',
+            'spreadsheet_aliases' => 'nullable|array',
+            'spreadsheet_aliases.*' => 'nullable|string|max:255',
             'program_id' => 'required|exists:programs,id',
             'faculty_id' => 'nullable|string|max:255',
             'academic_rank' => 'nullable|string|max:255',
@@ -623,23 +632,42 @@ class FacultyController extends Controller
             $validated['profile_picture'] = $path;
         }
 
-        $faculty->update($validated);
-
-        if ($faculty->spreadsheet_name) {
-            RoomSchedule::whereNull('faculty_id')
-                ->where('instructor', 'like', "%{$faculty->spreadsheet_name}%")
-                ->update(['faculty_id' => $faculty->id]);
-
-            FacilityMonitoring::whereNull('faculty_id')
-                ->where('instructor', 'like', "%{$faculty->spreadsheet_name}%")
-                ->update(['faculty_id' => $faculty->id]);
+        if ($request->has('spreadsheet_aliases')) {
+            $normalizedAliases = Faculty::normalizeSpreadsheetAliases($request->input('spreadsheet_aliases'));
+            $validated['spreadsheet_aliases'] = $normalizedAliases !== [] ? $normalizedAliases : null;
+            $validated['spreadsheet_name'] = $normalizedAliases[0] ?? null;
+        } elseif ($request->has('spreadsheet_name')) {
+            $normalizedAliases = Faculty::normalizeSpreadsheetAliases(null, $validated['spreadsheet_name'] ?? null);
+            $validated['spreadsheet_aliases'] = $normalizedAliases !== [] ? $normalizedAliases : null;
+            $validated['spreadsheet_name'] = $normalizedAliases[0] ?? null;
         }
+
+        $faculty->update($validated);
+        $faculty->linkRecordsForAliases();
 
         // Update real-time room snapshots in database so the display immediately reflects the new name without touching Google Sheets
         FacilityMonitoring::where('faculty_id', $faculty->id)
             ->update(['instructor' => $faculty->title_name]);
 
         return redirect()->back()->with('success', 'Faculty profile updated successfully.');
+    }
+
+    /**
+     * Update only the spreadsheet aliases mapped to a faculty member and auto-link matching records.
+     */
+    public function updateSpreadsheetAliases(Request $request, Faculty $faculty): RedirectResponse
+    {
+        $validated = $request->validate([
+            'spreadsheet_aliases' => 'nullable|array',
+            'spreadsheet_aliases.*' => 'nullable|string|max:255',
+        ]);
+
+        $aliases = $faculty->syncSpreadsheetAliases($validated['spreadsheet_aliases'] ?? []);
+        $faculty->linkRecordsForAliases();
+
+        $count = count($aliases);
+
+        return redirect()->back()->with('success', "Saved {$count} spreadsheet ".($count === 1 ? 'alias' : 'aliases')." for {$faculty->full_name}.");
     }
 
     public function destroy(Request $request, Faculty $faculty): RedirectResponse

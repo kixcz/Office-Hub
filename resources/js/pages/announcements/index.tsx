@@ -36,6 +36,12 @@ const breadcrumbs: BreadcrumbItem[] = [
     },
 ];
 
+interface CollegeOption {
+    id: number;
+    code: string;
+    name: string;
+}
+
 interface Announcement {
     id: number;
     title: string;
@@ -43,6 +49,9 @@ interface Announcement {
     category: string;
     priority: string;
     destination: string;
+    college_id?: number | null;
+    college_code?: string | null;
+    college?: CollegeOption | null;
     status: string;
     author?: { name: string };
     publish_at?: string;
@@ -71,11 +80,14 @@ interface Props {
         archived_percentage?: number;
     };
     categories?: string[];
+    activeCollege?: CollegeOption | null;
+    colleges?: CollegeOption[];
     filters?: {
         search?: string;
         category?: string;
         priority?: string;
         status?: string;
+        college_code?: string;
     };
 }
 
@@ -83,6 +95,8 @@ export default function AnnouncementsIndex({
     announcements, 
     stats,
     categories = [],
+    activeCollege = null,
+    colleges = [],
     filters = {}
 }: Props) {
     const [isCreating, setIsCreating] = useState(false);
@@ -96,6 +110,7 @@ export default function AnnouncementsIndex({
     const [selectedCategory, setSelectedCategory] = useState(filters.category || 'all');
     const [selectedPriority, setSelectedPriority] = useState(filters.priority || 'all');
     const [selectedStatus, setSelectedStatus] = useState(filters.status || 'all');
+    const [selectedCollege, setSelectedCollege] = useState(filters.college_code || 'all');
 
     // Create form
     const { data, setData, post, processing, errors, reset } = useForm({
@@ -104,10 +119,26 @@ export default function AnnouncementsIndex({
         category: 'General',
         priority: 'normal',
         destination: 'public',
+        college_code: activeCollege ? activeCollege.code : 'ALL',
         status: 'active',
         publish_at: new Date().toISOString().slice(0, 16),
         expire_at: '',
     });
+
+    const handleCollegeFilterChange = (nextCollegeCode: string) => {
+        setSelectedCollege(nextCollegeCode);
+        router.get(
+            '/announcements',
+            {
+                search: searchTerm || undefined,
+                category: selectedCategory !== 'all' ? selectedCategory : undefined,
+                priority: selectedPriority !== 'all' ? selectedPriority : undefined,
+                status: selectedStatus !== 'all' ? selectedStatus : undefined,
+                college_code: nextCollegeCode !== 'all' ? nextCollegeCode : undefined,
+            },
+            { preserveState: true, preserveScroll: true, replace: true }
+        );
+    };
 
     const submitCreate: FormEventHandler = (e) => {
         e.preventDefault();
@@ -253,15 +284,20 @@ export default function AnnouncementsIndex({
     };
 
     const getAudience = (announcement: Announcement, _idx: number) => {
+        const rawCode = (announcement.college?.code || announcement.college_code || '').toUpperCase();
+        const scopeLabel = !rawCode || rawCode === 'ALL' || rawCode === 'INSTITUTION'
+            ? 'All Colleges (Institution-wide)'
+            : `${rawCode} Only`;
+
         if (announcement.destination === 'office') {
             return {
                 title: 'Internal Office / Faculty',
-                subtitle: 'Restricted Staff',
+                subtitle: scopeLabel,
             };
         }
         return {
             title: 'All Students & Public',
-            subtitle: 'College-wide',
+            subtitle: scopeLabel,
         };
     };
 
@@ -293,11 +329,18 @@ export default function AnnouncementsIndex({
                             <Megaphone className="w-6 h-6" />
                         </div>
                         <div>
-                            <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white drop-shadow-xs">
-                                Announcements
-                            </h1>
+                            <div className="flex flex-wrap items-center gap-2.5">
+                                <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white drop-shadow-xs">
+                                    Announcements
+                                </h1>
+                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-white/15 border border-white/25 text-white backdrop-blur-xs">
+                                    {activeCollege ? `${activeCollege.code} Scope` : 'Institution-Wide'}
+                                </span>
+                            </div>
                             <p className="text-xs sm:text-sm font-medium text-white/80 mt-1">
-                                Manage official communications for the college and public displays.
+                                {activeCollege
+                                    ? `Manage official communications strictly for ${activeCollege.name} (${activeCollege.code}) and its displays.`
+                                    : 'Manage official communications across all colleges and institutional public displays.'}
                             </p>
                         </div>
                     </div>
@@ -409,6 +452,26 @@ export default function AnnouncementsIndex({
                                 className="w-full bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-700 rounded-xl pl-9 pr-3 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#175C94]/25"
                             />
                         </div>
+
+                        {/* College Filter Dropdown (Institution-wide users only) */}
+                        {!activeCollege && colleges.length > 0 && (
+                            <div className="relative">
+                                <select
+                                    value={selectedCollege}
+                                    onChange={(e) => handleCollegeFilterChange(e.target.value)}
+                                    className="appearance-none bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-700 text-xs font-semibold rounded-xl pl-3 pr-8 py-2 text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-600 focus:outline-none focus:ring-2 focus:ring-[#175C94]/25 cursor-pointer"
+                                >
+                                    <option value="all">All Colleges</option>
+                                    <option value="INSTITUTION">Institution-Wide Only</option>
+                                    {colleges.map((college) => (
+                                        <option key={college.id} value={college.code}>
+                                            {college.code} — {college.name}
+                                        </option>
+                                    ))}
+                                </select>
+                                <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-2.5 pointer-events-none" />
+                            </div>
+                        )}
 
                         {/* All Categories Dropdown */}
                         <div className="relative">
@@ -671,6 +734,34 @@ export default function AnnouncementsIndex({
                         <DialogTitle className="text-lg font-bold">New Announcement</DialogTitle>
                     </DialogHeader>
                     <form onSubmit={submitCreate} className="space-y-4 mt-2">
+                        {activeCollege ? (
+                            <div className="flex items-center justify-between rounded-xl border border-blue-200/80 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/30 px-3.5 py-2.5 text-xs">
+                                <span className="font-semibold text-blue-900 dark:text-blue-200">
+                                    Target College Scope
+                                </span>
+                                <span className="font-bold text-blue-700 dark:text-blue-300">
+                                    {activeCollege.code} — {activeCollege.name}
+                                </span>
+                            </div>
+                        ) : colleges.length > 0 ? (
+                            <div className="grid gap-1.5">
+                                <label htmlFor="college_code" className="text-xs font-bold text-slate-700 dark:text-slate-300">Target College</label>
+                                <select
+                                    id="college_code"
+                                    value={data.college_code}
+                                    onChange={e => setData('college_code', e.target.value)}
+                                    className="flex h-10 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-background px-3 py-2 text-xs font-medium cursor-pointer"
+                                >
+                                    <option value="ALL">All Colleges (Institution-Wide)</option>
+                                    {colleges.map((college) => (
+                                        <option key={college.id} value={college.code}>
+                                            {college.code} — {college.name}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+                        ) : null}
+
                         <div className="grid gap-1.5">
                             <label htmlFor="title" className="text-xs font-bold text-slate-700 dark:text-slate-300">Title *</label>
                             <input 

@@ -382,8 +382,8 @@ class SyncFacilityMonitoring implements ShouldBeUnique, ShouldQueue
         foreach ($candidates as $target) {
             $t = strtolower($target);
 
-            // 1. Check exact spreadsheet_name match
-            $matched = $faculties->first(fn (Faculty $f): bool => (bool) ($f->spreadsheet_name && strtolower($f->spreadsheet_name) === $t));
+            // 1. Check exact match against any mapped spreadsheet alias
+            $matched = $faculties->first(fn (Faculty $f): bool => $f->matchesSpreadsheetAlias($target));
             if ($matched) {
                 return $matched;
             }

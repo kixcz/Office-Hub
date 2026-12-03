@@ -1,4 +1,5 @@
 import AppLayout from '@/layouts/app-layout';
+import { SpreadsheetAliasesInput } from '@/components/spreadsheet-aliases-input';
 import { type BreadcrumbItem } from '@/types';
 import { Head, router } from '@inertiajs/react';
 import {
@@ -87,6 +88,8 @@ interface Faculty {
     program_id?: number | null;
     program?: Program;
     spreadsheet_name?: string | null;
+    spreadsheet_aliases?: string[] | null;
+    all_spreadsheet_aliases?: string[];
     created_at?: string;
     updated_at?: string;
     submissions?: any[];
@@ -243,7 +246,7 @@ export default function FacultiesIndex({
     const [firstName, setFirstName] = useState('');
     const [lastName, setLastName] = useState('');
     const [facultyId, setFacultyId] = useState('');
-    const [spreadsheetName, setSpreadsheetName] = useState('');
+    const [spreadsheetAliases, setSpreadsheetAliases] = useState<string[]>([]);
     const [academicRank, setAcademicRank] = useState('Instructor I');
     const [employmentType, setEmploymentType] = useState('Full-time');
     const [status, setStatus] = useState('Active');
@@ -289,7 +292,7 @@ export default function FacultiesIndex({
         setFirstName('');
         setLastName('');
         setFacultyId('');
-        setSpreadsheetName('');
+        setSpreadsheetAliases([]);
         setAcademicRank(ranks.length > 0 ? ranks[0] : 'Instructor I');
         setEmploymentType('Full-time');
         setStatus('Active');
@@ -311,7 +314,14 @@ export default function FacultiesIndex({
         setFirstName(faculty.first_name);
         setLastName(faculty.last_name);
         setFacultyId(faculty.faculty_id || faculty.employee_id || '');
-        setSpreadsheetName(faculty.spreadsheet_name || '');
+        const resolvedAliases = faculty.all_spreadsheet_aliases && faculty.all_spreadsheet_aliases.length > 0
+            ? faculty.all_spreadsheet_aliases
+            : faculty.spreadsheet_aliases && faculty.spreadsheet_aliases.length > 0
+                ? faculty.spreadsheet_aliases
+                : faculty.spreadsheet_name
+                    ? [faculty.spreadsheet_name]
+                    : [];
+        setSpreadsheetAliases(resolvedAliases);
         setAcademicRank(faculty.academic_rank || 'Instructor I');
         setEmploymentType(faculty.employment_type || 'Full-time');
         setStatus(faculty.status || 'Active');
@@ -356,7 +366,8 @@ export default function FacultiesIndex({
             last_name: lastName,
             program_id: programId,
             faculty_id: facultyId,
-            spreadsheet_name: spreadsheetName,
+            spreadsheet_name: spreadsheetAliases[0] || '',
+            spreadsheet_aliases: spreadsheetAliases,
             academic_rank: academicRank,
             employment_type: employmentType,
             status: status,
@@ -916,18 +927,39 @@ export default function FacultiesIndex({
                                                                             />
                                                                         )}
                                                                     </div>
-                                                                    <div className="flex items-center gap-2 mt-0.5">
+                                                                    <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
                                                                         <span className="text-[11px] font-mono text-muted-foreground">
                                                                             {faculty.faculty_id || faculty.employee_id || `CIDS-2026-${faculty.id.toString().padStart(3, '0')}`}
                                                                         </span>
-                                                                        {faculty.spreadsheet_name && (
-                                                                            <span
-                                                                                className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-mono bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20"
-                                                                                title="Linked Google Sheets Alias"
-                                                                            >
-                                                                                Sheet: {faculty.spreadsheet_name}
-                                                                            </span>
-                                                                        )}
+                                                                        {(() => {
+                                                                            const aliases = faculty.all_spreadsheet_aliases?.length
+                                                                                ? faculty.all_spreadsheet_aliases
+                                                                                : faculty.spreadsheet_name
+                                                                                    ? [faculty.spreadsheet_name]
+                                                                                    : [];
+                                                                            if (aliases.length === 0) return null;
+                                                                            return (
+                                                                                <>
+                                                                                    {aliases.slice(0, 2).map((alias, idx) => (
+                                                                                        <span
+                                                                                            key={`${alias}-${idx}`}
+                                                                                            className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-mono bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20"
+                                                                                            title={`Linked Google Sheets Alias: ${alias}`}
+                                                                                        >
+                                                                                            Sheet: {alias}
+                                                                                        </span>
+                                                                                    ))}
+                                                                                    {aliases.length > 2 && (
+                                                                                        <span
+                                                                                            className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-mono bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/25"
+                                                                                            title={`All aliases: ${aliases.join(' | ')}`}
+                                                                                        >
+                                                                                            +{aliases.length - 2} more
+                                                                                        </span>
+                                                                                    )}
+                                                                                </>
+                                                                            );
+                                                                        })()}
                                                                     </div>
                                                                 </div>
                                                             </div>
@@ -1534,22 +1566,17 @@ export default function FacultiesIndex({
                                 <div className="space-y-1.5 sm:col-span-2">
                                     <div className="flex items-center justify-between">
                                         <label className="text-xs font-semibold text-foreground">
-                                            Spreadsheet / Schedule Name Alias
+                                            Spreadsheet / Schedule Name Aliases
                                         </label>
                                         <span className="text-[10px] text-muted-foreground font-normal">
-                                            Google Sheets Match
+                                            Multiple Google Sheets Aliases
                                         </span>
                                     </div>
-                                    <input
-                                        type="text"
-                                        value={spreadsheetName}
-                                        onChange={(e) => setSpreadsheetName(e.target.value)}
-                                        className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring font-mono"
-                                        placeholder="e.g. ROXAS or Santos, M. (optional alias)"
+                                    <SpreadsheetAliasesInput
+                                        aliases={spreadsheetAliases}
+                                        onChange={setSpreadsheetAliases}
+                                        placeholder="e.g. Panaligan, K. or ROXAS (press Enter to add)"
                                     />
-                                    <p className="text-[11px] text-muted-foreground">
-                                        Allows editing official names in OfficeHub without affecting or breaking auto-sync with the Google spreadsheet.
-                                    </p>
                                 </div>
 
                                 <div className="space-y-1.5">

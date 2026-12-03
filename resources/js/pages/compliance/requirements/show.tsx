@@ -35,9 +35,12 @@ import {
     Building2,
     FileCheck,
     CheckSquare,
+    ChevronDown,
     ChevronRight,
+    Layers,
     MessageSquare,
     RotateCcw,
+    Settings as SettingsIcon,
     Ban,
     History,
     ShieldCheck,
@@ -45,10 +48,14 @@ import {
     Paperclip,
     AlertTriangle,
     Trash2,
+    UserPlus,
+    RefreshCw,
+    BookOpen,
 } from 'lucide-react';
 import { useForm } from '@inertiajs/react';
 import { Input } from '@/components/ui/input';
 import { DeleteConfirmDialog } from '@/components/delete-confirm-dialog';
+import { RequirementExportModal } from '@/components/compliance/requirement-export-modal';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import {
@@ -94,27 +101,65 @@ interface AuditLogItem {
     created_at: string;
 }
 
+interface SubmissionVersionItem {
+    id: number;
+    version_number: number;
+    file_name: string;
+    file_path: string;
+    file_url?: string | null;
+    file_size?: string | null;
+    delivery_mode?: string | null;
+    faculty_remarks?: string | null;
+    iso_document_code?: string | null;
+    iso_revision_number?: string | null;
+    submitted_at: string;
+}
+
 interface SubmissionItem {
     id: number;
     index: number;
     faculty_id: number;
     faculty_name: string;
     faculty_email: string;
+    academic_rank?: string;
+    employment_status?: string;
     avatar_url?: string | null;
     program_code: string;
-    status: string; // 'Submitted On Time' | 'Submitted Late' | 'Pending' | 'Overdue' | 'Returned for Revision' | 'Not Required'
+    course_code?: string | null;
+    course_title?: string | null;
+    assigned_sections?: string[];
+    obligation_key?: string;
+    status: string;
+    workflow_status?: string;
+    workflow_label?: string;
+    is_overdue?: boolean;
+    is_late?: boolean;
+    is_extended?: boolean;
+    is_exempted?: boolean;
+    reconciliation_status?: string;
+    reconciliation_note?: string | null;
+    current_version?: number;
+    iso_document_code?: string | null;
+    iso_revision_number?: string | null;
+    iso_template_version?: string | null;
+    submission_rank?: number | null;
     submission_state: string;
     submitted_at: string;
+    submitted_at_raw?: string | null;
+    original_submitted_at?: string | null;
+    last_revised_at?: string | null;
+    approved_at?: string | null;
     due_date: string;
-    days_early_late: string; // e.g. "2 days early", "3 days late"
-    days_overdue: string;    // e.g. "8 days"
+    days_early_late: string;
+    days_overdue: string;
     files_count: number;
     reviewer_name?: string | null;
     reviewer_email?: string | null;
-    reviewer_status?: string | null; // 'Verified' | 'For Revision' | 'For Review'
+    reviewer_status?: string | null;
     remarks: string;
     faculty_remarks?: string;
     delivery_mode?: string;
+    versions?: SubmissionVersionItem[];
     files?: SubmissionFileItem[];
     audit_logs?: AuditLogItem[];
     last_action?: {
@@ -130,6 +175,10 @@ interface RequirementDetail {
     document_type: string;
     category: string;
     description: string | null;
+    submission_scope?: string;
+    scope_label?: string;
+    academic_period_id?: number | null;
+    exam_period?: string | null;
     academic_year: string;
     semester: string;
     due_date: string;
@@ -138,10 +187,20 @@ interface RequirementDetail {
     status: string;
     health_indicator: string;
     reviewer_name: string;
+    approver_name?: string;
     required_file_types: string;
+    max_file_size_mb?: number;
+    required_attachments?: string[];
+    requires_approval?: boolean;
+    submission_instructions?: string | null;
+    template_file_name?: string | null;
+    template_url?: string | null;
+    qms_document_code?: string | null;
+    qms_revision_number?: string | null;
     allow_multiple_files: boolean;
     naming_convention: string | null;
     grace_period_days: number;
+    grace_period_until?: string;
     open_date?: string;
     program_id?: number | null;
     applicable_programs?: number[];
@@ -171,16 +230,25 @@ interface Props {
         search: string;
         status: string;
         program: string;
+        course?: string;
+        reconciliation?: string;
+        sort?: string;
         per_page: number;
     };
     kpis: {
         assigned: number;
+        unique_faculty?: number;
         on_time: number;
         late: number;
         pending: number;
         overdue: number;
+        approved?: number;
+        pending_review?: number;
         compliance_rate: number;
+        approval_rate?: number;
     };
+    flaggedReconciliationCount?: number;
+    availableCourses?: { code: string; title: string }[];
     programs: ProgramItem[];
     activityLogs: AuditLogItem[];
     reviewers: { id: number; name: string; email: string }[];
@@ -192,6 +260,8 @@ export default function RequirementFolderShow({
     pagination,
     filters,
     kpis,
+    flaggedReconciliationCount = 0,
+    availableCourses = [],
     programs = [],
     activityLogs = [],
     reviewers = [],
@@ -202,6 +272,8 @@ export default function RequirementFolderShow({
         { title: requirement.title, href: `/compliance/requirements/${requirement.id}` },
     ];
 
+    const isCourseScoped = Boolean(requirement.submission_scope && requirement.submission_scope !== 'per_faculty');
+
     // Sub-tabs: Faculty Submissions | Reports & Analytics | Settings | Activity Log
     const [subTab, setSubTab] = useState<'submissions' | 'reports' | 'settings' | 'activity'>('submissions');
 
@@ -209,7 +281,11 @@ export default function RequirementFolderShow({
     const [searchFaculty, setSearchFaculty] = useState(filters?.search || '');
     const [statusFilter, setStatusFilter] = useState(filters?.status || 'all');
     const [programFilter, setProgramFilter] = useState(filters?.program || 'all');
-    const [perPage, setPerPage] = useState(filters?.per_page || 10);
+    const [courseFilter, setCourseFilter] = useState(filters?.course || 'all');
+    const [reconciliationFilter, setReconciliationFilter] = useState(filters?.reconciliation || 'all');
+    const [sortFilter, setSortFilter] = useState(filters?.sort || 'rank');
+    const [perPage, setPerPage] = useState(filters?.per_page || 15);
+    const [isSyncingLoading, setIsSyncingLoading] = useState(false);
 
     // Activity Log filters
     const [activitySearch, setActivitySearch] = useState('');
@@ -229,6 +305,7 @@ export default function RequirementFolderShow({
     const [isEditFolderOpen, setIsEditFolderOpen] = useState(false);
     const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
+    const [isExportModalOpen, setIsExportModalOpen] = useState(false);
 
     const initialApplicablePrograms = requirement.applicable_programs && requirement.applicable_programs.length > 0
         ? requirement.applicable_programs
@@ -324,6 +401,14 @@ export default function RequirementFolderShow({
     const [activeSubmission, setActiveSubmission] = useState<SubmissionItem | null>(null);
     const [drawerTab, setDrawerTab] = useState<'submission' | 'files' | 'reviews' | 'audit'>('submission');
 
+    // Verify & Approve Modal state
+    const [verifyModalOpen, setVerifyModalOpen] = useState(false);
+    const [targetSubmissionForVerify, setTargetSubmissionForVerify] = useState<SubmissionItem | null>(null);
+    const [verifySubmittedAt, setVerifySubmittedAt] = useState('');
+    const [verifyDeliveryMode, setVerifyDeliveryMode] = useState<'Electronic' | 'Physical' | 'Physical & Electronic'>('Electronic');
+    const [verifyRemarks, setVerifyRemarks] = useState('');
+    const [isVerifying, setIsVerifying] = useState(false);
+
     // Return for Revision Modal state
     const [returnModalOpen, setReturnModalOpen] = useState(false);
     const [targetSubmissionForReturn, setTargetSubmissionForReturn] = useState<SubmissionItem | null>(null);
@@ -351,10 +436,33 @@ export default function RequirementFolderShow({
                 search: newParams.search !== undefined ? newParams.search : searchFaculty,
                 status: newParams.status !== undefined ? newParams.status : statusFilter,
                 program: newParams.program !== undefined ? newParams.program : programFilter,
+                course: newParams.course !== undefined ? newParams.course : courseFilter,
+                reconciliation: newParams.reconciliation !== undefined ? newParams.reconciliation : reconciliationFilter,
+                sort: newParams.sort !== undefined ? newParams.sort : sortFilter,
                 per_page: newParams.per_page !== undefined ? newParams.per_page : perPage,
                 page: 1,
             },
             { preserveState: true, preserveScroll: true }
+        );
+    };
+
+    const handleSyncLoading = () => {
+        setIsSyncingLoading(true);
+        router.post(
+            `/compliance/requirements/${requirement.id}/sync-loading`,
+            {},
+            {
+                preserveScroll: true,
+                onFinish: () => setIsSyncingLoading(false),
+            }
+        );
+    };
+
+    const handleResolveReconciliation = (sub: SubmissionItem, resolution: 'keep' | 'exempt' | 'archive') => {
+        router.post(
+            `/compliance/requirements/${requirement.id}/submissions/${sub.id}/resolve-reconciliation`,
+            { resolution },
+            { preserveScroll: true }
         );
     };
 
@@ -372,6 +480,7 @@ export default function RequirementFolderShow({
                 search: searchFaculty,
                 status: statusFilter,
                 program: programFilter,
+                sort: sortFilter,
                 per_page: perPage,
                 page: pageNumber,
             },
@@ -395,24 +504,100 @@ export default function RequirementFolderShow({
         }
     };
 
+    const handleBulkAction = (action: 'verify' | 'mark_not_required' | 'send_reminder') => {
+        if (selectedIds.length === 0) {
+            alert('Please select at least one faculty row first.');
+            return;
+        }
+        const label =
+            action === 'verify'
+                ? 'Verify & Approve'
+                : action === 'mark_not_required'
+                ? 'Mark Not Required'
+                : 'Send Reminder to';
+        if (!confirm(`${label} ${selectedIds.length} selected faculty submission(s)?`)) {
+            return;
+        }
+        router.post(
+            `/compliance/requirements/${requirement.id}/bulk-action`,
+            { action, submission_ids: selectedIds },
+            {
+                preserveScroll: true,
+                onSuccess: () => setSelectedIds([]),
+            }
+        );
+    };
+
+    const splitFormattedDateTime = (raw?: string | null): { date: string; time: string } => {
+        if (!raw || raw === '—') {
+            return { date: '—', time: '' };
+        }
+        const match = raw.match(/^([A-Za-z]{3}\s+\d{1,2},\s+\d{4})\s+(.+)$/);
+        if (match) {
+            return { date: match[1], time: match[2] };
+        }
+        return { date: raw, time: '' };
+    };
+
+    const getLocalDatetimeInputValue = () => {
+        const d = new Date();
+        const pad = (n: number) => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
+
     // Review Actions
     const handleVerify = (sub: SubmissionItem) => {
-        if (confirm(`Approve and verify requirement submission for ${sub.faculty_name}?`)) {
-            router.post(
-                `/compliance/requirements/${requirement.id}/submissions/${sub.id}/verify`,
-                { remarks: 'Approved and verified.' },
-                {
-                    preserveScroll: true,
-                    onSuccess: () => {
-                        if (activeSubmission?.id === sub.id) {
-                            setActiveSubmission((prev) =>
-                                prev ? { ...prev, reviewer_status: 'Verified', status: 'Submitted On Time' } : null
-                            );
-                        }
-                    },
-                }
-            );
+        setTargetSubmissionForVerify(sub);
+        setVerifySubmittedAt(sub.submitted_at_raw || getLocalDatetimeInputValue());
+
+        const existingMode = sub.delivery_mode;
+        if (existingMode === 'Physical' || existingMode === 'Electronic' || existingMode === 'Physical & Electronic') {
+            setVerifyDeliveryMode(existingMode);
+        } else if (sub.files_count > 0) {
+            setVerifyDeliveryMode('Electronic');
+        } else {
+            setVerifyDeliveryMode('Physical');
         }
+
+        setVerifyRemarks(sub.remarks && sub.remarks !== '—' ? sub.remarks : 'Approved and verified.');
+        setVerifyModalOpen(true);
+    };
+
+    const submitVerifyApproval = (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!targetSubmissionForVerify || isVerifying) return;
+
+        setIsVerifying(true);
+        const sub = targetSubmissionForVerify;
+
+        router.post(
+            `/compliance/requirements/${requirement.id}/submissions/${sub.id}/verify`,
+            {
+                submitted_at: verifySubmittedAt || undefined,
+                delivery_mode: verifyDeliveryMode,
+                remarks: verifyRemarks.trim() || 'Approved and verified.',
+            },
+            {
+                preserveScroll: true,
+                onFinish: () => setIsVerifying(false),
+                onSuccess: () => {
+                    setVerifyModalOpen(false);
+                    if (activeSubmission?.id === sub.id) {
+                        setActiveSubmission((prev) =>
+                            prev
+                                ? {
+                                      ...prev,
+                                      reviewer_status: 'Verified',
+                                      delivery_mode: verifyDeliveryMode,
+                                      remarks: verifyRemarks.trim() || 'Approved and verified.',
+                                      submitted_at_raw: verifySubmittedAt || prev.submitted_at_raw,
+                                  }
+                                : null
+                        );
+                    }
+                },
+            }
+        );
     };
 
     const openReturnModal = (sub: SubmissionItem) => {
@@ -524,563 +709,909 @@ export default function RequirementFolderShow({
         <AppLayout breadcrumbs={breadcrumbs}>
             <Head title={`${requirement.title} - Requirement Folder`} />
 
-            <div className="flex flex-col gap-6 p-4 md:p-6 lg:p-8 bg-[#F9FAFB] dark:bg-zinc-950 min-h-screen">
+            <div className="flex flex-col gap-5 p-4 md:p-6 lg:p-8 bg-[#F8FAFC] dark:bg-zinc-950 min-h-screen">
                 {/* Back Link Breadcrumb Line */}
-                <div className="flex items-center gap-2 text-xs font-semibold text-zinc-500">
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 dark:text-zinc-400">
                     <Link
                         href="/compliance/requirements"
-                        className="hover:text-amber-600 flex items-center gap-1 transition-colors"
+                        className="hover:text-[#0B3A67] dark:hover:text-blue-400 flex items-center gap-1.5 transition-colors"
                     >
                         <ArrowLeft className="w-3.5 h-3.5" />
                         <span>Compliance Management</span>
                     </Link>
-                    <span>&rsaquo;</span>
-                    <Link href="/compliance/requirements" className="hover:text-amber-600 transition-colors">
+                    <span className="text-slate-300">&rsaquo;</span>
+                    <Link href="/compliance/requirements" className="hover:text-[#0B3A67] dark:hover:text-blue-400 transition-colors">
                         Requirements
                     </Link>
-                    <span>&rsaquo;</span>
-                    <span className="text-zinc-900 dark:text-zinc-100 font-bold">{requirement.title}</span>
+                    <span className="text-slate-300">&rsaquo;</span>
+                    <span className="text-slate-900 dark:text-zinc-100 font-bold">{requirement.title}</span>
                 </div>
 
-                {/* Header Banner matching user reference screenshot */}
-                <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200/80 dark:border-zinc-800 shadow-xs p-6">
-                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-                        {/* Title & Category Left */}
-                        <div className="flex items-start gap-4">
-                            <div className="w-14 h-14 rounded-2xl bg-amber-100 dark:bg-amber-950/60 text-amber-600 flex items-center justify-center shrink-0 shadow-xs">
-                                <Folder className="w-7 h-7 fill-amber-500 text-amber-600" />
+                {/* Executive Header Card (Navy-to-Maroon Theme) */}
+                <div className="relative overflow-hidden bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200/80 dark:border-zinc-800 shadow-xs">
+                    {/* Subtle Navy-to-Maroon Signature Top Strip */}
+                    <div className="h-1.5 w-full bg-gradient-to-r from-[#0B3A67] via-[#4A2040] to-[#7B1113]" />
+
+                    <div className="p-6">
+                        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+                            {/* Title & Category Left */}
+                            <div className="flex items-center gap-4">
+                                <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#0B3A67]/12 via-[#4A2040]/10 to-[#7B1113]/15 dark:from-[#0B3A67]/40 dark:to-[#7B1113]/40 border border-[#0B3A67]/15 dark:border-white/10 flex items-center justify-center shrink-0 shadow-2xs">
+                                    <Folder className="w-7 h-7 text-[#0B3A67] dark:text-blue-300 stroke-[1.8]" />
+                                </div>
+                                <div>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <h1 className="text-2xl font-black text-slate-900 dark:text-zinc-50 tracking-tight">
+                                            {requirement.title}
+                                        </h1>
+                                        <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800">
+                                            {requirement.status}
+                                        </span>
+                                        {requirement.scope_label && (
+                                            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#0B3A67]/10 text-[#0B3A67] dark:text-blue-300 border border-[#0B3A67]/20">
+                                                {requirement.scope_label}
+                                            </span>
+                                        )}
+                                        {requirement.exam_period && (
+                                            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#7B1113]/10 text-[#7B1113] dark:text-rose-300 border border-[#7B1113]/20">
+                                                {requirement.exam_period}
+                                            </span>
+                                        )}
+                                        {requirement.qms_document_code && (
+                                            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                                ISO: {requirement.qms_document_code} {requirement.qms_revision_number || ''}
+                                            </span>
+                                        )}
+                                    </div>
+                                    <p className="text-sm font-medium text-slate-500 dark:text-zinc-400 mt-0.5">
+                                        {requirement.category}
+                                    </p>
+                                </div>
                             </div>
-                            <div>
-                                <div className="flex items-center gap-3 mb-1">
-                                    <h1 className="text-2xl font-black text-zinc-900 dark:text-zinc-50 tracking-tight">
-                                        {requirement.title}
-                                    </h1>
-                                    <span className="px-2.5 py-0.5 rounded-full text-xs font-black bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200">
-                                        {requirement.status}
+
+                            {/* Clean Executive Action Bar Right */}
+                            <div className="flex flex-wrap items-center gap-2.5">
+                                {isCourseScoped && (
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        disabled={isSyncingLoading}
+                                        className="h-9.5 border-[#0B3A67]/25 bg-[#0B3A67]/5 hover:bg-[#0B3A67]/10 text-xs font-bold px-3.5 rounded-xl text-[#0B3A67] dark:text-blue-300 shadow-2xs"
+                                        onClick={handleSyncLoading}
+                                    >
+                                        <RefreshCw className={cn('w-3.5 h-3.5 mr-1.5', isSyncingLoading && 'animate-spin')} />
+                                        {isSyncingLoading ? 'Syncing Loading...' : 'Sync Faculty Loading'}
+                                    </Button>
+                                )}
+                                {requirement.template_url && (
+                                    <a
+                                        href={requirement.template_url}
+                                        className="inline-flex items-center h-9.5 border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-slate-50 text-xs font-semibold px-3.5 rounded-xl text-slate-700 dark:text-zinc-200 shadow-2xs"
+                                    >
+                                        <Download className="w-3.5 h-3.5 mr-1.5 text-[#0B3A67]" />
+                                        Template
+                                    </a>
+                                )}
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    className="h-9.5 border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-slate-50 dark:hover:bg-zinc-800 text-xs font-semibold px-3.5 rounded-xl text-slate-700 dark:text-zinc-200 shadow-2xs"
+                                    onClick={() => setSubTab('settings')}
+                                >
+                                    <UserPlus className="w-3.5 h-3.5 mr-1.5 text-slate-500" />
+                                    Assign Faculty
+                                </Button>
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    className="h-9.5 border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-slate-50 dark:hover:bg-zinc-800 text-xs font-semibold px-3.5 rounded-xl text-slate-700 dark:text-zinc-200 shadow-2xs"
+                                    onClick={() => setIsReminderBroadcastOpen(true)}
+                                >
+                                    <Send className="w-3.5 h-3.5 mr-1.5 text-slate-500" />
+                                    Send Reminder
+                                </Button>
+
+                                {/* Primary Navy-to-Maroon Gradient Download / Export Button */}
+                                <DropdownMenu>
+                                    <DropdownMenuTrigger asChild>
+                                        <Button
+                                            type="button"
+                                            className="h-9.5 bg-gradient-to-r from-[#0B3A67] to-[#7B1113] hover:opacity-95 text-white text-xs font-bold px-4 rounded-xl shadow-sm transition-all"
+                                        >
+                                            <Download className="w-3.5 h-3.5 mr-1.5" />
+                                            Download / Export
+                                            <ChevronDown className="w-3.5 h-3.5 ml-1.5 opacity-85" />
+                                        </Button>
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent
+                                        align="end"
+                                        className="w-60 bg-white dark:bg-zinc-900 rounded-2xl p-1.5 shadow-xl border border-slate-200/80 dark:border-zinc-800 text-xs"
+                                    >
+                                        <DropdownMenuItem
+                                            onClick={() => setIsExportModalOpen(true)}
+                                            className="flex items-center gap-2.5 py-2 px-2.5 rounded-xl font-semibold cursor-pointer text-[#0B3A67] dark:text-blue-300"
+                                        >
+                                            <Printer className="w-4 h-4 text-[#0B3A67]" />
+                                            Formal PDF &amp; Print Preview
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                            onClick={() => setIsExportModalOpen(true)}
+                                            className="flex items-center gap-2.5 py-2 px-2.5 rounded-xl font-semibold cursor-pointer text-[#7B1113] dark:text-rose-300"
+                                        >
+                                            <FileText className="w-4 h-4 text-[#7B1113]" />
+                                            Formal Word (.docx) Export
+                                        </DropdownMenuItem>
+                                        <DropdownMenuSeparator />
+                                        <DropdownMenuItem
+                                            onClick={() => setSubTab('reports')}
+                                            className="flex items-center gap-2.5 py-2 px-2.5 rounded-xl font-semibold cursor-pointer text-slate-700 dark:text-zinc-300"
+                                        >
+                                            <BarChart3 className="w-4 h-4 text-slate-500" />
+                                            Open Reports &amp; Analytics
+                                        </DropdownMenuItem>
+                                    </DropdownMenuContent>
+                                </DropdownMenu>
+
+                                {/* Overflow Actions Menu */}
+                                <DropdownMenu>
+                                    <DropdownMenuTrigger asChild>
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="icon"
+                                            aria-label="More folder actions"
+                                            className="h-9.5 w-9.5 border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-slate-50 dark:hover:bg-zinc-800 rounded-xl text-slate-600 dark:text-zinc-300 shadow-2xs"
+                                        >
+                                            <MoreVertical className="w-4 h-4" />
+                                        </Button>
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent
+                                        align="end"
+                                        className="w-52 bg-white dark:bg-zinc-900 rounded-2xl p-1.5 shadow-xl border border-slate-200/80 dark:border-zinc-800 text-xs"
+                                    >
+                                        <DropdownMenuItem
+                                            onClick={() => setIsEditFolderOpen(true)}
+                                            className="flex items-center gap-2.5 py-2 px-2.5 rounded-xl font-semibold cursor-pointer text-slate-700 dark:text-zinc-200"
+                                        >
+                                            <Edit className="w-3.5 h-3.5 text-slate-500" />
+                                            Edit Folder
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                            onClick={() => setIsExtendFolderOpen(true)}
+                                            className="flex items-center gap-2.5 py-2 px-2.5 rounded-xl font-semibold cursor-pointer text-slate-700 dark:text-zinc-200"
+                                        >
+                                            <Calendar className="w-3.5 h-3.5 text-slate-500" />
+                                            Extend Deadline
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                            onClick={() => setSubTab('reports')}
+                                            className="flex items-center gap-2.5 py-2 px-2.5 rounded-xl font-semibold cursor-pointer text-slate-700 dark:text-zinc-200"
+                                        >
+                                            <FileText className="w-3.5 h-3.5 text-slate-500" />
+                                            Generate Report
+                                        </DropdownMenuItem>
+                                        <DropdownMenuSeparator />
+                                        <DropdownMenuItem
+                                            onClick={handleDeleteRequirement}
+                                            className="flex items-center gap-2.5 py-2 px-2.5 rounded-xl font-semibold cursor-pointer text-rose-600 focus:text-rose-700 focus:bg-rose-50 dark:focus:bg-rose-950/40"
+                                        >
+                                            <Trash2 className="w-3.5 h-3.5 text-rose-500" />
+                                            Delete Folder
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                            onClick={() => {
+                                                if (confirm('Close this requirement folder for further submissions?')) {
+                                                    router.post(`/compliance/requirements/${requirement.id}/close`);
+                                                }
+                                            }}
+                                            className="flex items-center gap-2.5 py-2 px-2.5 rounded-xl font-semibold cursor-pointer text-rose-600 focus:text-rose-700 focus:bg-rose-50 dark:focus:bg-rose-950/40"
+                                        >
+                                            <X className="w-3.5 h-3.5 text-rose-500" />
+                                            Close Requirement
+                                        </DropdownMenuItem>
+                                    </DropdownMenuContent>
+                                </DropdownMenu>
+                            </div>
+                        </div>
+
+                        {/* 5-Card Soft Metadata & KPI Strip */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 mt-5">
+                            {/* 1. Academic Period */}
+                            <div className="flex items-start gap-3 rounded-2xl bg-slate-50/90 dark:bg-zinc-800/60 border border-slate-200/70 dark:border-zinc-700/60 px-4 py-3.5">
+                                <CalendarDays className="w-4 h-4 text-[#0B3A67] dark:text-blue-400 mt-0.5 shrink-0" />
+                                <div className="min-w-0">
+                                    <p className="text-[11px] font-semibold text-slate-500 dark:text-zinc-400">
+                                        Academic Period
+                                    </p>
+                                    <p className="text-xs font-extrabold text-slate-900 dark:text-zinc-100 mt-0.5 truncate">
+                                        {requirement.academic_year} · {requirement.semester}
+                                    </p>
+                                </div>
+                            </div>
+
+                            {/* 2. Category */}
+                            <div className="flex items-start gap-3 rounded-2xl bg-slate-50/90 dark:bg-zinc-800/60 border border-slate-200/70 dark:border-zinc-700/60 px-4 py-3.5">
+                                <Folder className="w-4 h-4 text-[#0B3A67] dark:text-blue-400 mt-0.5 shrink-0" />
+                                <div className="min-w-0">
+                                    <p className="text-[11px] font-semibold text-slate-500 dark:text-zinc-400">
+                                        Category
+                                    </p>
+                                    <p className="text-xs font-extrabold text-slate-900 dark:text-zinc-100 mt-0.5 leading-snug line-clamp-2">
+                                        {requirement.category}
+                                    </p>
+                                </div>
+                            </div>
+
+                            {/* 3. Due Date & Grace Period */}
+                            <div className="flex items-start gap-3 rounded-2xl bg-slate-50/90 dark:bg-zinc-800/60 border border-slate-200/70 dark:border-zinc-700/60 px-4 py-3.5">
+                                <Clock className="w-4 h-4 text-[#7B1113] dark:text-rose-400 mt-0.5 shrink-0" />
+                                <div className="min-w-0">
+                                    <p className="text-[11px] font-semibold text-slate-500 dark:text-zinc-400">
+                                        Due Date
+                                    </p>
+                                    <p className="text-xs font-black text-[#7B1113] dark:text-rose-400 mt-0.5">
+                                        {requirement.due_date}
+                                    </p>
+                                    <p className="text-[10px] font-bold text-[#7B1113]/80 dark:text-rose-400/90 mt-0.5">
+                                        {requirement.countdown_label || 'No deadline'}
+                                        {Math.trunc(Number(requirement.grace_period_days ?? 0)) > 0
+                                            ? ` · +${Math.trunc(Number(requirement.grace_period_days ?? 0))}d grace`
+                                            : ''}
+                                    </p>
+                                </div>
+                            </div>
+
+                            {/* 4. Assigned Faculty */}
+                            <div className="flex items-start gap-3 rounded-2xl bg-slate-50/90 dark:bg-zinc-800/60 border border-slate-200/70 dark:border-zinc-700/60 px-4 py-3.5">
+                                <Users className="w-4 h-4 text-[#0B3A67] dark:text-blue-400 mt-0.5 shrink-0" />
+                                <div className="min-w-0">
+                                    <p className="text-[11px] font-semibold text-slate-500 dark:text-zinc-400">
+                                        Assigned Faculty
+                                    </p>
+                                    <p className="text-sm font-black text-slate-900 dark:text-zinc-100 mt-0.5">
+                                        {kpis.assigned} Assigned
+                                    </p>
+                                    {programs.length > 0 && (
+                                        <p className="text-[10px] font-medium text-slate-400 truncate mt-0.5">
+                                            {programs.map((p) => p.code).join(', ')}
+                                        </p>
+                                    )}
+                                </div>
+                            </div>
+
+                            {/* 5. Compliance Rate Circular Gauge (Navy-to-Maroon Gradient) */}
+                            <div className="flex items-center gap-3.5 rounded-2xl bg-gradient-to-br from-[#0B3A67]/[0.05] to-[#7B1113]/[0.06] dark:from-[#0B3A67]/20 dark:to-[#7B1113]/20 border border-[#0B3A67]/15 dark:border-zinc-700/70 px-4 py-3">
+                                <div className="relative w-12 h-12 flex items-center justify-center shrink-0">
+                                    <svg className="w-full h-full transform -rotate-90" viewBox="0 0 36 36">
+                                        <defs>
+                                            <linearGradient id="ascendNavyMaroonGauge" x1="0%" y1="0%" x2="100%" y2="100%">
+                                                <stop offset="0%" stopColor="#0B3A67" />
+                                                <stop offset="100%" stopColor="#7B1113" />
+                                            </linearGradient>
+                                        </defs>
+                                        <path
+                                            className="text-slate-200/90 dark:text-zinc-700"
+                                            strokeWidth="3.8"
+                                            stroke="currentColor"
+                                            fill="none"
+                                            d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                                        />
+                                        <path
+                                            stroke="url(#ascendNavyMaroonGauge)"
+                                            strokeDasharray={`${Math.min(100, Math.max(0, Number(kpis.compliance_rate ?? 0)))}, 100`}
+                                            strokeWidth="3.8"
+                                            strokeLinecap="round"
+                                            fill="none"
+                                            d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                                        />
+                                    </svg>
+                                    <span className="absolute text-[11px] font-black text-slate-900 dark:text-zinc-100">
+                                        {kpis.compliance_rate ?? 0}%
                                     </span>
                                 </div>
-                                <p className="text-sm font-semibold text-zinc-500 dark:text-zinc-400">
-                                    {requirement.category}
-                                </p>
-                                <p className="text-xs text-zinc-400 mt-0.5">
-                                    {requirement.description || 'Submission of approved compliance outputs for all faculty members.'}
-                                </p>
-                            </div>
-                        </div>
-
-                        {/* Action Buttons Right Header */}
-                        <div className="flex flex-wrap items-center gap-2">
-                            <Button
-                                variant="outline"
-                                className="border-amber-200 bg-amber-50/50 hover:bg-amber-100/60 dark:bg-amber-950/20 text-xs font-bold px-3 py-2 rounded-xl text-amber-800 dark:text-amber-300"
-                                onClick={() => setIsEditFolderOpen(true)}
-                            >
-                                <Edit className="w-3.5 h-3.5 mr-1.5 text-amber-600" />
-                                Edit Folder
-                            </Button>
-                            <Button
-                                variant="outline"
-                                className="border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-bold px-3 py-2 rounded-xl text-zinc-700 dark:text-zinc-300"
-                                onClick={() => alert('Faculty assignments can be updated in Settings tab.')}
-                            >
-                                <Users className="w-3.5 h-3.5 mr-1.5 text-zinc-500" />
-                                Assign Faculty
-                            </Button>
-                            <Button
-                                variant="outline"
-                                className="border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-bold px-3 py-2 rounded-xl text-zinc-700 dark:text-zinc-300"
-                                onClick={() => setIsExtendFolderOpen(true)}
-                            >
-                                <Calendar className="w-3.5 h-3.5 mr-1.5 text-zinc-500" />
-                                Extend Deadline
-                            </Button>
-                            <Button
-                                variant="outline"
-                                className="border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-bold px-3 py-2 rounded-xl text-zinc-700 dark:text-zinc-300"
-                                onClick={() => setIsReminderBroadcastOpen(true)}
-                            >
-                                <Send className="w-3.5 h-3.5 mr-1.5 text-zinc-500" />
-                                Send Reminder
-                            </Button>
-                            <Button
-                                variant="outline"
-                                className="border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-bold px-3 py-2 rounded-xl text-zinc-700 dark:text-zinc-300"
-                                onClick={() => setSubTab('reports')}
-                            >
-                                <FileText className="w-3.5 h-3.5 mr-1.5 text-zinc-500" />
-                                Generate Report
-                            </Button>
-                            <Button
-                                variant="outline"
-                                className="border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-bold px-3 py-2 rounded-xl"
-                                onClick={handleDeleteRequirement}
-                            >
-                                <Trash2 className="w-3.5 h-3.5 mr-1.5 text-rose-500" />
-                                Delete Folder
-                            </Button>
-                            <Button
-                                variant="outline"
-                                className="border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-bold px-3 py-2 rounded-xl"
-                                onClick={() => {
-                                    if (confirm('Close this requirement folder for further submissions?')) {
-                                        router.post(`/compliance/requirements/${requirement.id}/close`);
-                                    }
-                                }}
-                            >
-                                <X className="w-3.5 h-3.5 mr-1.5 text-rose-500" />
-                                Close Requirement
-                            </Button>
-                        </div>
-                    </div>
-
-                    {/* Metadata & Metric Strip matching screenshot */}
-                    <div className="grid grid-cols-2 md:grid-cols-6 gap-4 mt-6 pt-5 border-t border-zinc-100 dark:border-zinc-800 text-xs">
-                        {/* 1. Academic Period */}
-                        <div className="flex flex-col">
-                            <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider flex items-center gap-1">
-                                <CalendarDays className="w-3 h-3 text-zinc-400" /> Academic Period
-                            </span>
-                            <span className="text-xs font-black text-zinc-800 dark:text-zinc-200 mt-1">
-                                {requirement.academic_year} • {requirement.semester}
-                            </span>
-                        </div>
-
-                        {/* 2. Category */}
-                        <div className="flex flex-col">
-                            <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider flex items-center gap-1">
-                                <Folder className="w-3 h-3 text-zinc-400" /> Category
-                            </span>
-                            <span className="text-xs font-black text-zinc-800 dark:text-zinc-200 mt-1">
-                                {requirement.category}
-                            </span>
-                        </div>
-
-                        {/* 3. Due Date */}
-                        <div className="flex flex-col">
-                            <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider flex items-center gap-1">
-                                <Clock className="w-3 h-3 text-zinc-400" /> Due Date
-                            </span>
-                            <span className="text-xs font-black text-rose-600 dark:text-rose-400 mt-1">
-                                {requirement.due_date}
-                            </span>
-                            <span className="text-[10px] font-bold text-rose-500">
-                                {requirement.countdown_label || '(4 days left)'}
-                            </span>
-                        </div>
-
-                        {/* 4. Grace Period */}
-                        <div className="flex flex-col">
-                            <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider flex items-center gap-1">
-                                <ShieldCheck className="w-3 h-3 text-zinc-400" /> Grace Period
-                            </span>
-                            <span className="text-xs font-black text-zinc-800 dark:text-zinc-200 mt-1">
-                                {requirement.grace_period_days} days
-                            </span>
-                            <span className="text-[10px] font-medium text-zinc-400">
-                                Until Sep 04, 2026
-                            </span>
-                        </div>
-
-                        {/* 5. Assigned Faculty */}
-                        <div className="flex flex-col">
-                            <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider flex items-center gap-1">
-                                <Users className="w-3 h-3 text-zinc-400" /> Assigned Faculty
-                            </span>
-                            <span className="text-xs font-black text-zinc-800 dark:text-zinc-200 mt-1">
-                                {kpis.assigned} Assigned
-                            </span>
-                            <span className="text-[10px] font-medium text-zinc-400">
-                                BSIT, BSIS, BLIS
-                            </span>
-                        </div>
-
-                        {/* 6. Compliance Rate Gauge */}
-                        <div className="flex items-center gap-3">
-                            <div className="relative w-10 h-10 flex items-center justify-center shrink-0">
-                                <svg className="w-full h-full transform -rotate-90" viewBox="0 0 36 36">
-                                    <path
-                                        className="text-zinc-100 dark:text-zinc-800"
-                                        strokeWidth="4"
-                                        stroke="currentColor"
-                                        fill="none"
-                                        d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                                    />
-                                    <path
-                                        className="text-emerald-500"
-                                        strokeDasharray={`${kpis.compliance_rate || 76}, 100`}
-                                        strokeWidth="4"
-                                        strokeLinecap="round"
-                                        stroke="currentColor"
-                                        fill="none"
-                                        d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                                    />
-                                </svg>
-                                <span className="absolute text-[10px] font-black text-zinc-900 dark:text-zinc-100">
-                                    {kpis.compliance_rate || 76}%
-                                </span>
-                            </div>
-                            <div>
-                                <p className="text-[10px] font-bold text-zinc-400">Compliance Rate</p>
-                                <p className="text-xs font-black text-zinc-800 dark:text-zinc-200">
-                                    {kpis.on_time + kpis.late} of {kpis.assigned} submitted
-                                </p>
+                                <div className="min-w-0">
+                                    <p className="text-[11px] font-semibold text-slate-500 dark:text-zinc-400">
+                                        Compliance Rate
+                                    </p>
+                                    <p className="text-xs font-black text-slate-900 dark:text-zinc-100 mt-0.5">
+                                        {kpis.on_time + kpis.late} of {kpis.assigned} submitted
+                                    </p>
+                                </div>
                             </div>
                         </div>
                     </div>
                 </div>
 
-                {/* Sub-tab Navigation */}
-                <div className="flex items-center gap-2 border-b border-zinc-200 dark:border-zinc-800 pb-1">
+                {/* Sub-tab Navigation (Navy-to-Maroon Active Pill) */}
+                <div className="flex flex-wrap items-center gap-2 border-b border-slate-200/80 dark:border-zinc-800 pb-3">
                     <button
+                        type="button"
                         onClick={() => setSubTab('submissions')}
                         className={cn(
-                            'px-5 py-2 text-xs md:text-sm font-bold rounded-xl transition-all',
+                            'inline-flex items-center gap-2 px-4 py-2 text-xs md:text-sm font-bold rounded-xl transition-all',
                             subTab === 'submissions'
-                                ? 'bg-amber-100/90 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 shadow-xs'
-                                : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100'
+                                ? 'bg-gradient-to-r from-[#0B3A67] to-[#7B1113] text-white shadow-sm'
+                                : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-white dark:hover:bg-zinc-900'
                         )}
                     >
+                        <Users className="w-4 h-4" />
                         Faculty Submissions
                     </button>
                     <button
+                        type="button"
                         onClick={() => setSubTab('reports')}
                         className={cn(
-                            'px-5 py-2 text-xs md:text-sm font-bold rounded-xl transition-all',
+                            'inline-flex items-center gap-2 px-4 py-2 text-xs md:text-sm font-bold rounded-xl transition-all',
                             subTab === 'reports'
-                                ? 'bg-amber-100/90 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 shadow-xs'
-                                : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100'
+                                ? 'bg-gradient-to-r from-[#0B3A67] to-[#7B1113] text-white shadow-sm'
+                                : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-white dark:hover:bg-zinc-900'
                         )}
                     >
-                        Reports & Analytics
+                        <BarChart3 className="w-4 h-4" />
+                        Reports &amp; Analytics
                     </button>
                     <button
+                        type="button"
                         onClick={() => setSubTab('settings')}
                         className={cn(
-                            'px-5 py-2 text-xs md:text-sm font-bold rounded-xl transition-all',
+                            'inline-flex items-center gap-2 px-4 py-2 text-xs md:text-sm font-bold rounded-xl transition-all',
                             subTab === 'settings'
-                                ? 'bg-amber-100/90 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 shadow-xs'
-                                : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100'
+                                ? 'bg-gradient-to-r from-[#0B3A67] to-[#7B1113] text-white shadow-sm'
+                                : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-white dark:hover:bg-zinc-900'
                         )}
                     >
+                        <SettingsIcon className="w-4 h-4" />
                         Settings
                     </button>
                     <button
+                        type="button"
                         onClick={() => setSubTab('activity')}
                         className={cn(
-                            'px-5 py-2 text-xs md:text-sm font-bold rounded-xl transition-all',
+                            'inline-flex items-center gap-2 px-4 py-2 text-xs md:text-sm font-bold rounded-xl transition-all',
                             subTab === 'activity'
-                                ? 'bg-amber-100/90 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 shadow-xs'
-                                : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100'
+                                ? 'bg-gradient-to-r from-[#0B3A67] to-[#7B1113] text-white shadow-sm'
+                                : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-white dark:hover:bg-zinc-900'
                         )}
                     >
+                        <History className="w-4 h-4" />
                         Activity Log
                     </button>
                 </div>
 
                 {/* ========================================================================= */}
-                {/* SUB-TAB 1: FACULTY SUBMISSIONS TABLE */}
+                {/* SUB-TAB 1: FACULTY SUBMISSIONS TABLE (Unified Modern Card) */}
                 {/* ========================================================================= */}
                 {subTab === 'submissions' && (
                     <div className="flex flex-col gap-4">
-                        {/* Table Controls Row */}
-                        <div className="bg-white dark:bg-zinc-900 p-4 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
-                            <div className="flex flex-wrap items-center gap-3 flex-1">
-                                <div className="relative w-64">
-                                    <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
-                                    <input
-                                        type="text"
-                                        placeholder="Search faculty and press Enter..."
-                                        value={searchFaculty}
-                                        onChange={(e) => setSearchFaculty(e.target.value)}
-                                        onKeyDown={handleSearchKeyDown}
-                                        className="w-full bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700/80 rounded-xl pl-8 pr-3 py-1.5 text-xs font-medium text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
-                                    />
+                        {flaggedReconciliationCount > 0 && (
+                            <div className="rounded-2xl border border-amber-300 bg-amber-50/90 dark:bg-amber-950/30 dark:border-amber-800 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                <div className="flex items-start gap-2.5">
+                                    <AlertTriangle className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
+                                    <div className="text-xs">
+                                        <p className="font-black text-amber-900 dark:text-amber-200">
+                                            {flaggedReconciliationCount} submission obligation{flaggedReconciliationCount > 1 ? 's' : ''} flagged after Faculty Loading change
+                                        </p>
+                                        <p className="text-amber-800/80 dark:text-amber-300/80 mt-0.5">
+                                            Historical submissions are preserved. Review flagged items and choose Keep, Exempt, or Archive.
+                                        </p>
+                                    </div>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => {
+                                            const next = reconciliationFilter === 'flagged' ? 'all' : 'flagged';
+                                            setReconciliationFilter(next);
+                                            applyFilters({ reconciliation: next });
+                                        }}
+                                        className="h-8 rounded-xl border-amber-400 bg-white text-amber-900 text-xs font-bold"
+                                    >
+                                        {reconciliationFilter === 'flagged' ? 'Show All Obligations' : 'Review Flagged Only'}
+                                    </Button>
+                                </div>
+                            </div>
+                        )}
+                        <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200/80 dark:border-zinc-800 shadow-xs overflow-hidden">
+                            {/* Integrated Top Filter & Action Toolbar */}
+                            <div className="p-4 border-b border-slate-100 dark:border-zinc-800 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+                                <div className="flex flex-wrap items-center gap-2.5 flex-1">
+                                    <div className="relative w-full sm:w-64">
+                                        <Search className="w-3.5 h-3.5 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                                        <input
+                                            type="text"
+                                            placeholder="Search faculty (name, email, program)..."
+                                            value={searchFaculty}
+                                            onChange={(e) => setSearchFaculty(e.target.value)}
+                                            onKeyDown={handleSearchKeyDown}
+                                            className="w-full h-9 bg-slate-50/80 dark:bg-zinc-800/80 border border-slate-200 dark:border-zinc-700/80 rounded-xl pl-9 pr-3 text-xs font-medium text-slate-800 dark:text-zinc-200 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0B3A67]/20 focus:border-[#0B3A67]"
+                                        />
+                                    </div>
+
+                                    <select
+                                        value={statusFilter}
+                                        onChange={(e) => {
+                                            setStatusFilter(e.target.value);
+                                            applyFilters({ status: e.target.value });
+                                        }}
+                                        className="h-9 bg-white dark:bg-zinc-800/80 border border-slate-200 dark:border-zinc-700/80 rounded-xl px-3 text-xs font-semibold text-slate-700 dark:text-zinc-200 focus:outline-none focus:border-[#0B3A67]"
+                                    >
+                                        <option value="all">All Statuses</option>
+                                        <option value="approved">Approved</option>
+                                        <option value="under_review">Submitted / Under Review</option>
+                                        <option value="returned">Returned for Revision</option>
+                                        <option value="on_time">Submitted On Time</option>
+                                        <option value="late">Submitted Late</option>
+                                        <option value="pending">Pending</option>
+                                        <option value="overdue">Overdue</option>
+                                        <option value="not_required">Exempted / Not Required</option>
+                                    </select>
+
+                                    {availableCourses.length > 0 && (
+                                        <select
+                                            value={courseFilter}
+                                            onChange={(e) => {
+                                                setCourseFilter(e.target.value);
+                                                applyFilters({ course: e.target.value });
+                                            }}
+                                            className="h-9 bg-white dark:bg-zinc-800/80 border border-slate-200 dark:border-zinc-700/80 rounded-xl px-3 text-xs font-semibold text-slate-700 dark:text-zinc-200 focus:outline-none focus:border-[#0B3A67]"
+                                        >
+                                            <option value="all">All Courses ({availableCourses.length})</option>
+                                            {availableCourses.map((c) => (
+                                                <option key={c.code} value={c.code}>
+                                                    {c.code} - {c.title}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    )}
+
+                                    <select
+                                        value={programFilter}
+                                        onChange={(e) => {
+                                            setProgramFilter(e.target.value);
+                                            applyFilters({ program: e.target.value });
+                                        }}
+                                        className="h-9 bg-white dark:bg-zinc-800/80 border border-slate-200 dark:border-zinc-700/80 rounded-xl px-3 text-xs font-semibold text-slate-700 dark:text-zinc-200 focus:outline-none focus:border-[#0B3A67]"
+                                    >
+                                        <option value="all">All Programs</option>
+                                        {programs.map((p) => (
+                                            <option key={p.id} value={p.code}>
+                                                {p.code}
+                                            </option>
+                                        ))}
+                                    </select>
+
+                                    <select
+                                        value={sortFilter}
+                                        onChange={(e) => {
+                                            setSortFilter(e.target.value);
+                                            applyFilters({ sort: e.target.value });
+                                        }}
+                                        className="h-9 bg-white dark:bg-zinc-800/80 border border-slate-200 dark:border-zinc-700/80 rounded-xl px-3 text-xs font-semibold text-slate-700 dark:text-zinc-200 focus:outline-none focus:border-[#0B3A67]"
+                                    >
+                                        <option value="rank">Sort: On-Time Rank (Earliest)</option>
+                                        <option value="latest">Sort: Latest Submitted</option>
+                                        <option value="name">Sort: Faculty Name (A–Z)</option>
+                                    </select>
                                 </div>
 
-                                <select
-                                    value={statusFilter}
-                                    onChange={(e) => {
-                                        setStatusFilter(e.target.value);
-                                        applyFilters({ status: e.target.value });
-                                    }}
-                                    className="bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700/80 rounded-xl px-3 py-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-200 focus:outline-none"
-                                >
-                                    <option value="all">All Statuses</option>
-                                    <option value="on_time">Submitted On Time</option>
-                                    <option value="late">Submitted Late</option>
-                                    <option value="pending">Pending</option>
-                                    <option value="overdue">Overdue</option>
-                                    <option value="not_required">Not Required</option>
-                                </select>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <DropdownMenu>
+                                        <DropdownMenuTrigger asChild>
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                className="h-9 border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-semibold rounded-xl text-slate-700 dark:text-zinc-200 px-3"
+                                            >
+                                                <Layers className="w-3.5 h-3.5 mr-1.5 text-slate-500" />
+                                                Bulk Actions
+                                                {selectedIds.length > 0 && (
+                                                    <span className="ml-1.5 rounded-full bg-[#0B3A67] px-1.5 py-0.2 text-[10px] font-bold text-white">
+                                                        {selectedIds.length}
+                                                    </span>
+                                                )}
+                                                <ChevronDown className="w-3.5 h-3.5 ml-1.5 text-slate-400" />
+                                            </Button>
+                                        </DropdownMenuTrigger>
+                                        <DropdownMenuContent
+                                            align="end"
+                                            className="w-48 bg-white dark:bg-zinc-900 rounded-xl p-1 shadow-lg border border-slate-200 dark:border-zinc-800 text-xs"
+                                        >
+                                            <DropdownMenuItem
+                                                onClick={() => handleBulkAction('verify')}
+                                                className="flex items-center gap-2 py-1.5 px-2.5 rounded-lg font-semibold cursor-pointer text-emerald-700"
+                                            >
+                                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                                Verify Selected
+                                            </DropdownMenuItem>
+                                            <DropdownMenuItem
+                                                onClick={() => handleBulkAction('send_reminder')}
+                                                className="flex items-center gap-2 py-1.5 px-2.5 rounded-lg font-semibold cursor-pointer text-slate-700 dark:text-zinc-200"
+                                            >
+                                                <Send className="w-3.5 h-3.5 text-slate-500" />
+                                                Remind Selected
+                                            </DropdownMenuItem>
+                                            <DropdownMenuSeparator />
+                                            <DropdownMenuItem
+                                                onClick={() => handleBulkAction('mark_not_required')}
+                                                className="flex items-center gap-2 py-1.5 px-2.5 rounded-lg font-semibold cursor-pointer text-slate-600"
+                                            >
+                                                <Ban className="w-3.5 h-3.5 text-slate-400" />
+                                                Mark Not Required
+                                            </DropdownMenuItem>
+                                        </DropdownMenuContent>
+                                    </DropdownMenu>
 
-                                <select
-                                    value={programFilter}
-                                    onChange={(e) => {
-                                        setProgramFilter(e.target.value);
-                                        applyFilters({ program: e.target.value });
-                                    }}
-                                    className="bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700/80 rounded-xl px-3 py-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-200 focus:outline-none"
-                                >
-                                    <option value="all">All Programs</option>
-                                    {programs.map((p) => (
-                                        <option key={p.id} value={p.code}>
-                                            {p.code}
-                                        </option>
-                                    ))}
-                                </select>
+                                    <Button
+                                        type="button"
+                                        onClick={() => setIsExportModalOpen(true)}
+                                        className="h-9 bg-[#0B3A67] hover:bg-[#092d50] text-white text-xs font-bold rounded-xl px-3.5 shadow-2xs"
+                                    >
+                                        <Printer className="w-3.5 h-3.5 mr-1.5" />
+                                        PDF / Print
+                                    </Button>
+                                    <Button
+                                        type="button"
+                                        onClick={() => setIsExportModalOpen(true)}
+                                        className="h-9 bg-gradient-to-r from-[#0B3A67] to-[#7B1113] hover:opacity-95 text-white text-xs font-bold rounded-xl px-3.5 shadow-2xs"
+                                    >
+                                        <FileText className="w-3.5 h-3.5 mr-1.5" />
+                                        DOCX
+                                    </Button>
+                                </div>
                             </div>
 
-                            <div className="flex items-center gap-2">
-                                <Button
-                                    variant="outline"
-                                    onClick={() => alert('Batch verification applied to selected submitters.')}
-                                    className="border-zinc-200 dark:border-zinc-800 text-xs font-bold rounded-xl h-8 text-zinc-700 dark:text-zinc-300"
-                                >
-                                    Bulk Actions
-                                </Button>
-                                <Button
-                                    variant="outline"
-                                    onClick={() => alert('Exporting roster records...')}
-                                    className="border-zinc-200 dark:border-zinc-800 text-xs font-bold rounded-xl h-8 text-zinc-700 dark:text-zinc-300"
-                                >
-                                    <Download className="w-3.5 h-3.5 mr-1 text-zinc-500" />
-                                    Export
-                                 </Button>
-                            </div>
-                        </div>
-
-                        {/* Table with Vertical Ellipsis Actions column matching user reference image */}
-                        <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 shadow-xs overflow-hidden">
+                            {/* Table with Faculty Photos & Crisp Pill Badges */}
                             <div className="overflow-x-auto">
                                 <table className="w-full text-left text-xs border-collapse">
                                     <thead>
-                                        <tr className="bg-zinc-50 dark:bg-zinc-800/60 border-b border-zinc-200/70 dark:border-zinc-800 text-[11px] font-bold text-zinc-500 uppercase tracking-wider">
-                                            <th className="py-3 px-3 w-8 text-center">
+                                        <tr className="bg-slate-50/80 dark:bg-zinc-800/60 border-b border-slate-200/80 dark:border-zinc-800 text-[11px] font-bold text-slate-500 dark:text-zinc-400">
+                                            <th className="py-3.5 pl-4 pr-2 w-9 text-center">
                                                 <input
                                                     type="checkbox"
                                                     onChange={handleSelectAll}
                                                     checked={selectedIds.length > 0 && selectedIds.length === submissions.length}
-                                                    className="rounded border-zinc-300 text-amber-500 focus:ring-amber-500/20"
+                                                    className="rounded border-slate-300 accent-[#0B3A67]"
                                                 />
                                             </th>
-                                            <th className="py-3 px-3 w-8 text-center">#</th>
-                                            <th className="py-3 px-4 min-w-[170px]">Faculty</th>
-                                            <th className="py-3 px-3 w-16">Program</th>
-                                            <th className="py-3 px-4 min-w-[140px]">Status</th>
-                                            <th className="py-3 px-4 min-w-[150px]">Submitted At</th>
-                                            <th className="py-3 px-3 min-w-[110px]">Due Date</th>
-                                            <th className="py-3 px-3 min-w-[110px]">Days Early/Late</th>
-                                            <th className="py-3 px-3 min-w-[100px]">Days Overdue</th>
-                                            <th className="py-3 px-3 text-center w-16">Files</th>
-                                            <th className="py-3 px-4 min-w-[140px]">Reviewer</th>
-                                            <th className="py-3 px-4 min-w-[120px]">Remarks</th>
-                                            <th className="py-3 px-4 min-w-[130px]">Last Action</th>
-                                            <th className="py-3 px-3 text-center w-12">Actions</th>
+                                            <th className="py-3.5 px-3 min-w-[215px]">Faculty</th>
+                                            {isCourseScoped && (
+                                                <th className="py-3.5 px-3 min-w-[165px]">Course &amp; Section(s)</th>
+                                            )}
+                                            <th className="py-3.5 px-3 w-20">Program</th>
+                                            <th className="py-3.5 px-3 min-w-[165px]">Workflow &amp; Flags</th>
+                                            <th className="py-3.5 px-3 min-w-[135px]">Submitted At</th>
+                                            <th className="py-3.5 px-3 min-w-[105px]">Due Date</th>
+                                            <th className="py-3.5 px-3 min-w-[105px]">Early / Late</th>
+                                            <th className="py-3.5 px-3 min-w-[85px]">Overdue</th>
+                                            <th className="py-3.5 px-3 text-center w-16">Files</th>
+                                            <th className="py-3.5 px-3 min-w-[140px]">Reviewer</th>
+                                            <th className="py-3.5 px-3 min-w-[135px]">Remarks</th>
+                                            <th className="py-3.5 px-3 min-w-[125px]">Last Action</th>
+                                            <th className="py-3.5 pl-2 pr-4 text-center w-12">Actions</th>
                                         </tr>
                                     </thead>
-                                    <tbody className="divide-y divide-zinc-200/70 dark:divide-zinc-800">
+                                    <tbody className="divide-y divide-slate-100 dark:divide-zinc-800">
                                         {submissions.map((sub) => {
-                                            // Status pill styling
                                             let statusBadge =
-                                                'bg-zinc-100 text-zinc-600 border border-zinc-200';
+                                                'bg-slate-100 text-slate-600 border border-slate-200/80';
                                             let StatusIcon = Clock;
                                             if (sub.status === 'Submitted On Time') {
                                                 statusBadge =
-                                                    'bg-emerald-50 text-emerald-700 border border-emerald-200';
+                                                    'bg-emerald-50 text-emerald-700 border border-emerald-200/80';
                                                 StatusIcon = CheckCircle2;
                                             } else if (sub.status === 'Submitted Late') {
                                                 statusBadge =
-                                                    'bg-amber-50 text-amber-700 border border-amber-200';
+                                                    'bg-amber-50 text-amber-700 border border-amber-200/80';
                                                 StatusIcon = Clock;
                                             } else if (sub.status === 'Overdue') {
                                                 statusBadge =
-                                                    'bg-rose-50 text-rose-700 border border-rose-200';
+                                                    'bg-rose-50 text-rose-700 border border-rose-200/80';
                                                 StatusIcon = AlertCircle;
                                             } else if (sub.status === 'Returned for Revision') {
                                                 statusBadge =
-                                                    'bg-amber-100 text-amber-800 border border-amber-300';
+                                                    'bg-amber-100/80 text-amber-800 border border-amber-300/80';
                                                 StatusIcon = RotateCcw;
                                             } else if (sub.status === 'Not Required') {
                                                 statusBadge =
-                                                    'bg-zinc-100 text-zinc-500 border border-zinc-200';
+                                                    'bg-slate-100 text-slate-500 border border-slate-200/80';
                                                 StatusIcon = Ban;
                                             }
+
+                                            const submittedParts = splitFormattedDateTime(sub.submitted_at);
+                                            const lastActionParts = splitFormattedDateTime(sub.last_action?.created_at);
+                                            const initials = sub.faculty_name
+                                                .split(' ')
+                                                .filter(Boolean)
+                                                .map((n) => n[0])
+                                                .slice(0, 2)
+                                                .join('')
+                                                .toUpperCase();
 
                                             return (
                                                 <tr
                                                     key={sub.id}
-                                                    className="hover:bg-zinc-50/80 dark:hover:bg-zinc-800/40 transition-colors"
+                                                    className="hover:bg-slate-50/90 dark:hover:bg-zinc-800/40 transition-colors"
                                                 >
-                                                    <td className="py-3.5 px-3 text-center">
+                                                    <td className="py-3.5 pl-4 pr-2 text-center">
                                                         <input
                                                             type="checkbox"
                                                             checked={selectedIds.includes(sub.id)}
                                                             onChange={() => handleToggleSelect(sub.id)}
-                                                            className="rounded border-zinc-300 text-amber-500 focus:ring-amber-500/20"
+                                                            className="rounded border-slate-300 accent-[#0B3A67]"
                                                         />
                                                     </td>
-                                                    <td className="py-3.5 px-3 text-center font-bold text-zinc-400">
-                                                        {sub.index}
-                                                    </td>
 
-                                                    {/* Faculty Name (Clickable to open Drawer) */}
-                                                    <td className="py-3.5 px-4 font-bold text-zinc-900 dark:text-zinc-100">
+                                                    {/* Faculty Avatar + Name + Rank + Email */}
+                                                    <td className="py-3.5 px-3">
                                                         <button
                                                             type="button"
                                                             onClick={() => {
                                                                 setActiveSubmission(sub);
                                                                 setDrawerTab('submission');
                                                             }}
-                                                            className="flex items-center gap-2.5 text-left group hover:opacity-90 transition-opacity"
+                                                            className="flex items-center gap-3 text-left group"
                                                         >
-                                                            <div className="w-7 h-7 rounded-full bg-amber-100 text-amber-700 font-black text-[10px] flex items-center justify-center shrink-0 group-hover:ring-2 group-hover:ring-amber-400/50 transition-all">
-                                                                {sub.faculty_name
-                                                                    .split(' ')
-                                                                    .map((n) => n[0])
-                                                                    .slice(0, 2)
-                                                                    .join('')}
+                                                            {sub.avatar_url ? (
+                                                                <img
+                                                                    src={sub.avatar_url}
+                                                                    alt={sub.faculty_name}
+                                                                    className="w-9 h-9 rounded-full object-cover shrink-0 ring-2 ring-[#0B3A67]/15 group-hover:ring-[#7B1113]/40 transition-all shadow-2xs"
+                                                                />
+                                                            ) : (
+                                                                <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#0B3A67] to-[#7B1113] text-white font-bold text-[11px] flex items-center justify-center shrink-0 ring-2 ring-[#0B3A67]/15 group-hover:opacity-90 transition-all shadow-2xs">
+                                                                    {initials}
+                                                                </div>
+                                                            )}
+                                                            <div className="min-w-0">
+                                                                <div className="flex items-center gap-1.5">
+                                                                    <span className="text-xs font-bold text-slate-900 dark:text-zinc-100 group-hover:text-[#0B3A67] dark:group-hover:text-blue-400 transition-colors truncate">
+                                                                        {sub.faculty_name}
+                                                                    </span>
+                                                                    {sub.submission_rank && (
+                                                                        <span
+                                                                            title={`Ranked #${sub.submission_rank} earliest on-time submission`}
+                                                                            className={cn(
+                                                                                'inline-flex items-center rounded-full px-1.5 py-0.5 text-[9px] font-black tracking-tight border shrink-0',
+                                                                                sub.submission_rank === 1
+                                                                                    ? 'bg-amber-100 text-amber-800 border-amber-300'
+                                                                                    : sub.submission_rank === 2
+                                                                                    ? 'bg-slate-100 text-slate-700 border-slate-300'
+                                                                                    : sub.submission_rank === 3
+                                                                                    ? 'bg-orange-100 text-orange-800 border-orange-300'
+                                                                                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                                            )}
+                                                                        >
+                                                                            #{sub.submission_rank}
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                                {sub.faculty_email && (
+                                                                    <p className="text-[11px] font-normal text-slate-400 dark:text-zinc-500 truncate max-w-[180px]">
+                                                                        {sub.faculty_email}
+                                                                    </p>
+                                                                )}
                                                             </div>
-                                                            <span className="text-xs font-bold text-zinc-900 dark:text-zinc-100 group-hover:text-amber-600 dark:group-hover:text-amber-400 group-hover:underline transition-colors">
-                                                                {sub.faculty_name}
-                                                            </span>
                                                         </button>
                                                     </td>
 
-                                                    <td className="py-3.5 px-3 font-bold text-zinc-500 text-xs">
+                                                    {isCourseScoped && (
+                                                        <td className="py-3.5 px-3">
+                                                            {sub.course_code ? (
+                                                                <div className="flex flex-col">
+                                                                    <span className="text-xs font-black text-[#0B3A67] dark:text-blue-300">
+                                                                        {sub.course_code}
+                                                                    </span>
+                                                                    {sub.course_title && (
+                                                                        <span className="text-[10px] text-slate-500 truncate max-w-[160px]">
+                                                                            {sub.course_title}
+                                                                        </span>
+                                                                    )}
+                                                                    {sub.assigned_sections && sub.assigned_sections.length > 0 && (
+                                                                        <span className="text-[9px] font-bold text-slate-400 mt-0.5">
+                                                                            Sec: {sub.assigned_sections.join(', ')}
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                            ) : (
+                                                                <span className="text-xs text-slate-400">—</span>
+                                                            )}
+                                                        </td>
+                                                    )}
+
+                                                    <td className="py-3.5 px-3 font-semibold text-slate-600 dark:text-zinc-400 text-xs">
                                                         {sub.program_code}
                                                     </td>
 
-                                                    {/* Status badge with icon */}
-                                                    <td className="py-3.5 px-4">
-                                                        <span
-                                                            className={cn(
-                                                                'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold shadow-2xs',
-                                                                statusBadge
+                                                    {/* Independent Workflow Status + Separate Indicator Flags + Reconciliation Controls */}
+                                                    <td className="py-3.5 px-3">
+                                                        <div className="flex flex-col items-start gap-1">
+                                                            <span
+                                                                className={cn(
+                                                                    'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap',
+                                                                    statusBadge
+                                                                )}
+                                                            >
+                                                                <StatusIcon className="w-3.5 h-3.5 shrink-0" />
+                                                                {sub.workflow_label || sub.status}
+                                                            </span>
+                                                            <div className="flex flex-wrap items-center gap-1">
+                                                                {sub.is_overdue && (
+                                                                    <span className="px-1.5 py-0.2 rounded bg-rose-100 text-rose-700 text-[9px] font-bold">
+                                                                        Overdue
+                                                                    </span>
+                                                                )}
+                                                                {sub.is_late && (
+                                                                    <span className="px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 text-[9px] font-bold">
+                                                                        Late
+                                                                    </span>
+                                                                )}
+                                                                {sub.is_extended && (
+                                                                    <span className="px-1.5 py-0.2 rounded bg-indigo-100 text-indigo-700 text-[9px] font-bold">
+                                                                        Extended
+                                                                    </span>
+                                                                )}
+                                                                {sub.is_exempted && (
+                                                                    <span className="px-1.5 py-0.2 rounded bg-slate-200 text-slate-700 text-[9px] font-bold">
+                                                                        Exempted
+                                                                    </span>
+                                                                )}
+                                                                {(sub.current_version ?? 0) > 0 && (
+                                                                    <span className="px-1.5 py-0.2 rounded bg-blue-50 text-[#0B3A67] text-[9px] font-bold">
+                                                                        v{sub.current_version}
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            {(sub.reconciliation_status === 'flagged_removed' || sub.reconciliation_status === 'flagged_reassigned') && (
+                                                                <div className="mt-1 p-1.5 rounded-lg bg-amber-50 border border-amber-300 text-[10px] flex flex-col gap-1">
+                                                                    <span className="font-bold text-amber-900">
+                                                                        Loading Changed ({sub.reconciliation_status === 'flagged_removed' ? 'Removed' : 'Reassigned'})
+                                                                    </span>
+                                                                    <div className="flex items-center gap-1">
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => handleResolveReconciliation(sub, 'keep')}
+                                                                            className="px-1.5 py-0.5 rounded bg-white border border-amber-300 text-amber-900 font-bold hover:bg-amber-100 cursor-pointer"
+                                                                        >
+                                                                            Keep
+                                                                        </button>
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => handleResolveReconciliation(sub, 'exempt')}
+                                                                            className="px-1.5 py-0.5 rounded bg-white border border-amber-300 text-slate-700 font-bold hover:bg-slate-100 cursor-pointer"
+                                                                        >
+                                                                            Exempt
+                                                                        </button>
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => handleResolveReconciliation(sub, 'archive')}
+                                                                            className="px-1.5 py-0.5 rounded bg-amber-700 text-white font-bold hover:bg-amber-800 cursor-pointer"
+                                                                        >
+                                                                            Archive
+                                                                        </button>
+                                                                    </div>
+                                                                </div>
                                                             )}
-                                                        >
-                                                            <StatusIcon className="w-3 h-3 shrink-0" />
-                                                            {sub.status}
-                                                        </span>
+                                                        </div>
                                                     </td>
 
-                                                    <td className="py-3.5 px-4 text-zinc-600 dark:text-zinc-400 text-xs font-medium">
-                                                        {sub.submitted_at}
+                                                    {/* Submitted At (Stacked Date / Time + Mode Pill) */}
+                                                    <td className="py-3.5 px-3">
+                                                        <div className="flex flex-col">
+                                                            <span className="text-xs font-semibold text-slate-800 dark:text-zinc-200 leading-tight">
+                                                                {submittedParts.date}
+                                                            </span>
+                                                            {submittedParts.time && (
+                                                                <span className="text-[11px] text-slate-400 leading-tight mt-0.5">
+                                                                    {submittedParts.time}
+                                                                </span>
+                                                            )}
+                                                            {sub.submitted_at !== '—' && sub.delivery_mode && (
+                                                                <span
+                                                                    className={cn(
+                                                                        'mt-1 inline-flex w-fit items-center rounded-md px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide',
+                                                                        sub.delivery_mode === 'Physical'
+                                                                            ? 'bg-amber-50 text-amber-700 border border-amber-200/80'
+                                                                            : sub.delivery_mode === 'Physical & Electronic'
+                                                                            ? 'bg-indigo-50 text-indigo-700 border border-indigo-200/80'
+                                                                            : 'bg-sky-50 text-sky-700 border border-sky-200/80'
+                                                                    )}
+                                                                >
+                                                                    {sub.delivery_mode}
+                                                                </span>
+                                                            )}
+                                                        </div>
                                                     </td>
 
-                                                    <td className="py-3.5 px-3 text-zinc-500 text-xs font-semibold">
+                                                    <td className="py-3.5 px-3 text-slate-600 dark:text-zinc-400 text-xs font-medium whitespace-nowrap">
                                                         {sub.due_date}
                                                     </td>
 
-                                                    {/* Days Early/Late */}
+                                                    {/* Early / Late Soft Pill */}
                                                     <td className="py-3.5 px-3">
-                                                        <span
-                                                            className={cn(
-                                                                'text-xs font-bold',
-                                                                sub.days_early_late.includes('early')
-                                                                    ? 'text-emerald-600'
-                                                                    : sub.days_early_late.includes('late')
-                                                                    ? 'text-amber-600'
-                                                                    : 'text-zinc-400'
-                                                            )}
-                                                        >
-                                                            {sub.days_early_late}
-                                                        </span>
+                                                        {sub.days_early_late !== '—' ? (
+                                                            <span
+                                                                className={cn(
+                                                                    'inline-flex items-center rounded-lg px-2 py-0.5 text-[11px] font-bold whitespace-nowrap',
+                                                                    sub.days_early_late.includes('early') || sub.days_early_late === 'On deadline'
+                                                                        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                                                                        : 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
+                                                                )}
+                                                            >
+                                                                {sub.days_early_late}
+                                                            </span>
+                                                        ) : (
+                                                            <span className="text-slate-300 dark:text-zinc-600">—</span>
+                                                        )}
                                                     </td>
 
-                                                    {/* Days Overdue */}
+                                                    {/* Overdue Soft Pill */}
                                                     <td className="py-3.5 px-3">
-                                                        <span
-                                                            className={cn(
-                                                                'text-xs font-bold',
-                                                                sub.days_overdue !== '—'
-                                                                    ? 'text-rose-600 font-black'
-                                                                    : 'text-zinc-400'
-                                                            )}
-                                                        >
-                                                            {sub.days_overdue}
-                                                        </span>
+                                                        {sub.days_overdue !== '—' ? (
+                                                            <span className="inline-flex items-center rounded-lg bg-rose-50 dark:bg-rose-950/50 px-2 py-0.5 text-[11px] font-bold text-rose-700 dark:text-rose-300 whitespace-nowrap">
+                                                                {sub.days_overdue}
+                                                            </span>
+                                                        ) : (
+                                                            <span className="text-slate-300 dark:text-zinc-600">—</span>
+                                                        )}
                                                     </td>
 
                                                     {/* Files */}
                                                     <td className="py-3.5 px-3 text-center">
                                                         {sub.files_count > 0 ? (
-                                                            <span className="inline-flex items-center gap-1 text-zinc-700 dark:text-zinc-300 font-bold text-xs">
-                                                                <FileText className="w-3.5 h-3.5 text-zinc-400" />
+                                                            <span className="inline-flex items-center gap-1 text-slate-700 dark:text-zinc-300 font-bold text-xs">
+                                                                <Paperclip className="w-3.5 h-3.5 text-slate-400" />
                                                                 {sub.files_count}
                                                             </span>
                                                         ) : (
-                                                            <span className="text-zinc-300">—</span>
+                                                            <span className="text-slate-300 dark:text-zinc-600">—</span>
                                                         )}
                                                     </td>
 
                                                     {/* Reviewer */}
-                                                    <td className="py-3.5 px-4">
+                                                    <td className="py-3.5 px-3">
                                                         {sub.reviewer_name ? (
-                                                            <div className="flex items-center gap-1.5">
-                                                                <div className="w-5 h-5 rounded-full bg-zinc-200 dark:bg-zinc-700 text-zinc-700 dark:text-zinc-300 text-[9px] font-bold flex items-center justify-center shrink-0">
+                                                            <div className="flex items-center gap-2">
+                                                                <div className="w-6 h-6 rounded-full bg-gradient-to-br from-[#0B3A67]/15 to-[#7B1113]/15 border border-[#0B3A67]/15 text-[#0B3A67] dark:text-blue-300 text-[9px] font-extrabold flex items-center justify-center shrink-0">
                                                                     {sub.reviewer_name
                                                                         .split(' ')
+                                                                        .filter(Boolean)
                                                                         .map((n) => n[0])
                                                                         .slice(0, 2)
-                                                                        .join('')}
+                                                                        .join('')
+                                                                        .toUpperCase()}
                                                                 </div>
-                                                                <div className="flex flex-col">
-                                                                    <span className="text-xs font-semibold leading-tight text-zinc-800 dark:text-zinc-200">
-                                                                        {sub.reviewer_name}
-                                                                    </span>
-                                                                    <span
-                                                                        className={cn(
-                                                                            'text-[9px] font-bold',
-                                                                            sub.reviewer_status === 'Verified'
-                                                                                ? 'text-emerald-600'
-                                                                                : sub.reviewer_status === 'For Revision'
-                                                                                ? 'text-amber-600'
-                                                                                : 'text-zinc-500'
-                                                                        )}
-                                                                    >
-                                                                        {sub.reviewer_status || 'Verified'}
-                                                                    </span>
-                                                                </div>
+                                                                <span className="text-xs font-semibold text-slate-700 dark:text-zinc-200 truncate max-w-[110px]">
+                                                                    {sub.reviewer_name}
+                                                                </span>
                                                             </div>
                                                         ) : (
-                                                            <span className="text-zinc-400 text-xs">—</span>
+                                                            <span className="text-slate-300 dark:text-zinc-600">—</span>
                                                         )}
                                                     </td>
 
                                                     {/* Remarks */}
-                                                    <td className="py-3.5 px-4 text-zinc-500 text-xs italic max-w-[140px] truncate">
-                                                        {sub.remarks}
+                                                    <td className="py-3.5 px-3 text-slate-600 dark:text-zinc-400 text-xs max-w-[150px]">
+                                                        {sub.remarks && sub.remarks !== '—' ? (
+                                                            <span className="line-clamp-2 leading-snug">{sub.remarks}</span>
+                                                        ) : (
+                                                            <span className="text-slate-300 dark:text-zinc-600">—</span>
+                                                        )}
                                                     </td>
 
-                                                    {/* Last Action (Review history timestamp) */}
-                                                    <td className="py-3.5 px-4">
+                                                    {/* Last Action */}
+                                                    <td className="py-3.5 px-3">
                                                         {sub.last_action ? (
-                                                            <div className="flex items-start gap-1.5">
-                                                                {sub.last_action.action === 'verified' && (
-                                                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 mt-0.5 shrink-0" />
-                                                                )}
-                                                                {sub.last_action.action === 'returned' && (
-                                                                    <RotateCcw className="w-3.5 h-3.5 text-amber-600 mt-0.5 shrink-0" />
-                                                                )}
-                                                                {sub.last_action.action === 'reminder_sent' && (
-                                                                    <Send className="w-3.5 h-3.5 text-blue-500 mt-0.5 shrink-0" />
-                                                                )}
-                                                                {sub.last_action.action === 'not_required' && (
-                                                                    <Ban className="w-3.5 h-3.5 text-zinc-400 mt-0.5 shrink-0" />
-                                                                )}
-                                                                <div className="flex flex-col">
-                                                                    <span className={cn(
-                                                                        'text-xs font-bold leading-tight',
-                                                                        sub.last_action.action === 'verified' ? 'text-emerald-700 dark:text-emerald-400' :
-                                                                        sub.last_action.action === 'returned' ? 'text-amber-700 dark:text-amber-400' :
-                                                                        'text-zinc-700 dark:text-zinc-300'
-                                                                    )}>
-                                                                        {sub.last_action.title}
+                                                            <div className="flex flex-col">
+                                                                <span className="text-xs font-semibold text-slate-700 dark:text-zinc-300 leading-tight">
+                                                                    {lastActionParts.date}
+                                                                </span>
+                                                                {lastActionParts.time && (
+                                                                    <span className="text-[11px] text-slate-400 leading-tight mt-0.5">
+                                                                        {lastActionParts.time}
                                                                     </span>
-                                                                    <span className="text-[10px] text-zinc-400 leading-tight">
-                                                                        {sub.last_action.created_at}
-                                                                    </span>
-                                                                </div>
+                                                                )}
                                                             </div>
                                                         ) : (
                                                             <span className="text-zinc-400 text-xs">—</span>
@@ -1244,8 +1775,8 @@ export default function RequirementFolderShow({
                                                         className={cn(
                                                             'h-8 w-8 p-0 text-xs font-bold',
                                                             pg === pagination.current_page
-                                                                ? 'bg-[#F59E0B] hover:bg-[#D97706] text-white border-transparent'
-                                                                : 'border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300'
+                                                                ? 'bg-gradient-to-r from-[#0B3A67] to-[#7B1113] hover:opacity-95 text-white border-transparent'
+                                                                : 'border-slate-200 dark:border-zinc-800 text-slate-700 dark:text-zinc-300'
                                                         )}
                                                     >
                                                         {pg}
@@ -1323,19 +1854,19 @@ export default function RequirementFolderShow({
                                 </div>
                                 <div className="flex items-center gap-2">
                                     <Button
-                                        onClick={() => window.print()}
-                                        className="bg-[#F59E0B] hover:bg-[#D97706] text-white font-bold text-xs rounded-xl shadow-xs"
+                                        onClick={() => setIsExportModalOpen(true)}
+                                        className="bg-[#0B3A67] hover:bg-[#092d50] text-white font-bold text-xs rounded-xl shadow-xs"
                                     >
                                         <Printer className="w-3.5 h-3.5 mr-1.5" />
-                                        Export PDF
+                                        Export PDF / Print
                                     </Button>
                                     <Button
                                         variant="outline"
-                                        onClick={() => alert('Exporting Excel report spreadsheet...')}
-                                        className="border-zinc-200 text-xs font-bold rounded-xl"
+                                        onClick={() => setIsExportModalOpen(true)}
+                                        className="border-blue-200 bg-blue-50/60 hover:bg-blue-100/70 text-[#0B3A67] text-xs font-bold rounded-xl"
                                     >
-                                        <FileSpreadsheet className="w-3.5 h-3.5 mr-1.5 text-emerald-600" />
-                                        Export Excel
+                                        <FileText className="w-3.5 h-3.5 mr-1.5 text-blue-600" />
+                                        Export DOCX
                                     </Button>
                                 </div>
                             </div>
@@ -1504,7 +2035,10 @@ export default function RequirementFolderShow({
                                     </div>
                                     <div className="flex justify-between py-1 border-b border-zinc-200/60">
                                         <span className="text-zinc-500">Grace Period</span>
-                                        <span className="font-bold">{requirement.grace_period_days} Days</span>
+                                        <span className="font-bold">
+                                            {Math.trunc(Number(requirement.grace_period_days ?? 0))}{' '}
+                                            {Math.trunc(Number(requirement.grace_period_days ?? 0)) === 1 ? 'Day' : 'Days'}
+                                        </span>
                                     </div>
                                 </div>
                             </div>
@@ -1648,15 +2182,17 @@ export default function RequirementFolderShow({
                                                 <img
                                                     src={activeSubmission.avatar_url}
                                                     alt={activeSubmission.faculty_name}
-                                                    className="w-12 h-12 rounded-full object-cover border-2 border-amber-300 dark:border-amber-600 shadow-xs"
+                                                    className="w-12 h-12 rounded-full object-cover ring-2 ring-[#0B3A67]/25 shadow-xs"
                                                 />
                                             ) : (
-                                                <div className="w-12 h-12 rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 font-bold text-sm flex items-center justify-center shrink-0 border border-amber-200 dark:border-amber-700/50 shadow-xs">
+                                                <div className="w-12 h-12 rounded-full bg-gradient-to-br from-[#0B3A67] to-[#7B1113] text-white font-bold text-sm flex items-center justify-center shrink-0 shadow-xs">
                                                     {activeSubmission.faculty_name
                                                         .split(' ')
+                                                        .filter(Boolean)
                                                         .map((n) => n[0])
                                                         .slice(0, 2)
-                                                        .join('')}
+                                                        .join('')
+                                                        .toUpperCase()}
                                                 </div>
                                             )}
 
@@ -1665,7 +2201,7 @@ export default function RequirementFolderShow({
                                                     <SheetTitle className="text-xl font-bold text-zinc-900 dark:text-zinc-50 tracking-tight">
                                                         {activeSubmission.faculty_name}
                                                     </SheetTitle>
-                                                    <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wide bg-amber-100/80 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300">
+                                                    <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wide bg-gradient-to-r from-[#0B3A67]/12 to-[#7B1113]/15 text-[#0B3A67] dark:text-blue-300 border border-[#0B3A67]/15">
                                                         FACULTY
                                                     </span>
                                                 </div>
@@ -1805,9 +2341,67 @@ export default function RequirementFolderShow({
                                                     <span className="text-zinc-500 font-medium">Delivery Mode</span>
                                                     <span className="inline-flex items-center gap-1.5 font-bold text-zinc-800 dark:text-zinc-200">
                                                         <FileUp className="w-3.5 h-3.5 text-zinc-400" />
-                                                        {activeSubmission.delivery_mode || 'Digital Upload'}
+                                                        {activeSubmission.delivery_mode || 'Electronic'}
                                                     </span>
                                                 </div>
+
+                                                {activeSubmission.course_code && (
+                                                    <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800 space-y-1">
+                                                        <span className="text-zinc-500 font-medium block">Course / Section(s)</span>
+                                                        <p className="font-black text-[#0B3A67] dark:text-blue-300">
+                                                            {activeSubmission.course_code} — {activeSubmission.course_title}
+                                                        </p>
+                                                        {activeSubmission.assigned_sections && activeSubmission.assigned_sections.length > 0 && (
+                                                            <p className="text-[11px] text-zinc-500">
+                                                                Sections: {activeSubmission.assigned_sections.join(', ')}
+                                                            </p>
+                                                        )}
+                                                    </div>
+                                                )}
+
+                                                {activeSubmission.iso_document_code && (
+                                                    <div className="flex items-center justify-between pt-2 border-t border-zinc-100 dark:border-zinc-800">
+                                                        <span className="text-zinc-500 font-medium">ISO Control</span>
+                                                        <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-bold text-[10px]">
+                                                            {activeSubmission.iso_document_code} {activeSubmission.iso_revision_number || ''}
+                                                        </span>
+                                                    </div>
+                                                )}
+
+                                                {activeSubmission.versions && activeSubmission.versions.length > 0 && (
+                                                    <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800 space-y-1.5">
+                                                        <span className="text-zinc-500 font-bold block">
+                                                            Version History ({activeSubmission.versions.length})
+                                                        </span>
+                                                        <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                                                            {activeSubmission.versions.map((ver) => (
+                                                                <div
+                                                                    key={ver.id}
+                                                                    className="flex items-center justify-between gap-2 p-2 rounded-lg bg-zinc-50 dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800"
+                                                                >
+                                                                    <div className="min-w-0">
+                                                                        <span className="font-bold text-[11px] text-[#0B3A67] block truncate">
+                                                                            v{ver.version_number} · {ver.file_name}
+                                                                        </span>
+                                                                        <span className="text-[10px] text-zinc-400 block">
+                                                                            {ver.submitted_at}{ver.file_size ? ` · ${ver.file_size}` : ''}
+                                                                        </span>
+                                                                    </div>
+                                                                    {ver.file_url && (
+                                                                        <a
+                                                                            href={ver.file_url}
+                                                                            target="_blank"
+                                                                            rel="noopener noreferrer"
+                                                                            className="text-[10px] font-bold text-[#7B1113] hover:underline shrink-0"
+                                                                        >
+                                                                            View
+                                                                        </a>
+                                                                    )}
+                                                                </div>
+                                                            ))}
+                                                        </div>
+                                                    </div>
+                                                )}
                                             </div>
                                         </div>
 
@@ -2065,6 +2659,128 @@ export default function RequirementFolderShow({
                         )}
                     </SheetContent>
                 </Sheet>
+
+                {/* ========================================================================= */}
+                {/* VERIFY & APPROVE SUBMISSION MODAL */}
+                {/* ========================================================================= */}
+                <Dialog open={verifyModalOpen} onOpenChange={setVerifyModalOpen}>
+                    <DialogContent className="max-w-lg bg-white dark:bg-zinc-900 rounded-3xl p-6">
+                        <DialogHeader>
+                            <DialogTitle className="text-lg font-black text-emerald-700 dark:text-emerald-400 flex items-center gap-2">
+                                <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+                                Verify & Approve Submission
+                            </DialogTitle>
+                            <DialogDescription className="text-xs text-zinc-500">
+                                Confirm the submission timestamp and how <strong className="text-zinc-800 dark:text-zinc-200">{targetSubmissionForVerify?.faculty_name}</strong> submitted this requirement.
+                            </DialogDescription>
+                        </DialogHeader>
+
+                        <form onSubmit={submitVerifyApproval} className="flex flex-col gap-4 mt-2">
+                            {/* Editable Submitted At */}
+                            <div className="flex flex-col gap-1.5">
+                                <div className="flex items-center justify-between">
+                                    <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                                        Submitted At (Date & Time) *
+                                    </label>
+                                    <button
+                                        type="button"
+                                        onClick={() => setVerifySubmittedAt(getLocalDatetimeInputValue())}
+                                        className="text-[11px] font-bold text-[#0B3A67] hover:underline"
+                                    >
+                                        Set to Now
+                                    </button>
+                                </div>
+                                <input
+                                    type="datetime-local"
+                                    required
+                                    value={verifySubmittedAt}
+                                    onChange={(e) => setVerifySubmittedAt(e.target.value)}
+                                    className="w-full bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-semibold text-zinc-800 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                                />
+                                <p className="text-[10px] text-zinc-400">
+                                    Timeliness (On Time vs. Late) and whole-day counts will be automatically calculated against the deadline ({requirement.due_date}).
+                                </p>
+                            </div>
+
+                            {/* Submission Mode: Physical / Electronic / Both */}
+                            <div className="flex flex-col gap-1.5">
+                                <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                                    Submission Mode *
+                                </label>
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                    {(
+                                        [
+                                            { value: 'Electronic', label: 'Electronic', desc: 'Digital / Portal / Email' },
+                                            { value: 'Physical', label: 'Physical', desc: 'Hard Copy / Printed' },
+                                            { value: 'Physical & Electronic', label: 'Both', desc: 'Physical & Electronic' },
+                                        ] as const
+                                    ).map((opt) => {
+                                        const selected = verifyDeliveryMode === opt.value;
+                                        return (
+                                            <button
+                                                key={opt.value}
+                                                type="button"
+                                                onClick={() => setVerifyDeliveryMode(opt.value)}
+                                                className={cn(
+                                                    'flex flex-col items-start rounded-xl border p-2.5 text-left transition-all',
+                                                    selected
+                                                        ? 'border-emerald-600 bg-emerald-50/80 dark:bg-emerald-950/40 ring-1 ring-emerald-600'
+                                                        : 'border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800/50 hover:border-zinc-300'
+                                                )}
+                                            >
+                                                <div className="flex w-full items-center justify-between">
+                                                    <span
+                                                        className={cn(
+                                                            'text-xs font-bold',
+                                                            selected ? 'text-emerald-800 dark:text-emerald-300' : 'text-zinc-800 dark:text-zinc-200'
+                                                        )}
+                                                    >
+                                                        {opt.label}
+                                                    </span>
+                                                    {selected && <Check className="w-3.5 h-3.5 text-emerald-600" />}
+                                                </div>
+                                                <span className="mt-0.5 text-[10px] text-zinc-500">{opt.desc}</span>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+
+                            {/* Reviewer Remarks */}
+                            <div className="flex flex-col gap-1.5">
+                                <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                                    Reviewer Remarks
+                                </label>
+                                <textarea
+                                    rows={2}
+                                    placeholder="e.g. Verified signed hard copy received at the Dean's office..."
+                                    value={verifyRemarks}
+                                    onChange={(e) => setVerifyRemarks(e.target.value)}
+                                    className="w-full bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl p-3 text-xs font-medium text-zinc-800 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                                />
+                            </div>
+
+                            <DialogFooter className="gap-2 pt-2">
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    onClick={() => setVerifyModalOpen(false)}
+                                    className="rounded-xl text-xs font-bold"
+                                >
+                                    Cancel
+                                </Button>
+                                <Button
+                                    type="submit"
+                                    disabled={isVerifying}
+                                    className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold px-5"
+                                >
+                                    <CheckCircle2 className="w-3.5 h-3.5 mr-1.5" />
+                                    {isVerifying ? 'Approving...' : 'Confirm & Approve'}
+                                </Button>
+                            </DialogFooter>
+                        </form>
+                    </DialogContent>
+                </Dialog>
 
                 {/* ========================================================================= */}
                 {/* RETURN FOR REVISION MODAL */}
@@ -2624,6 +3340,14 @@ export default function RequirementFolderShow({
                     confirmLabel="Delete Requirement"
                     onConfirm={confirmDeleteRequirement}
                     isDeleting={isDeleting}
+                />
+
+                {/* Formal Printable PDF / DOCX Export Modal */}
+                <RequirementExportModal
+                    open={isExportModalOpen}
+                    onOpenChange={setIsExportModalOpen}
+                    requirementId={requirement.id}
+                    requirementTitle={requirement.title}
                 />
             </div>
         </AppLayout>

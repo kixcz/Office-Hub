@@ -21,11 +21,13 @@ class PendingOutputController extends Controller
                 $dueDate = Carbon::parse($submission->requirement->due_date);
                 $now = now();
 
+                $dayDiff = (int) $now->copy()->startOfDay()->diffInDays($dueDate->copy()->startOfDay(), false);
+
                 if ($now->greaterThan($dueDate)) {
                     $urgency = 'Overdue';
-                } elseif ($now->diffInDays($dueDate, false) === 0) {
+                } elseif ($dayDiff === 0) {
                     $urgency = 'Due Today';
-                } elseif ($now->diffInDays($dueDate, false) <= 3) {
+                } elseif ($dayDiff <= 3) {
                     $urgency = 'Due Soon';
                 } else {
                     $urgency = 'Pending';

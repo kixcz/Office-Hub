@@ -33,6 +33,8 @@ import {
     Clock4
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { SpreadsheetAliasesInput } from '@/components/spreadsheet-aliases-input';
 import { cn } from '@/lib/utils';
 
 const breadcrumbs: BreadcrumbItem[] = [
@@ -57,6 +59,8 @@ interface Faculty {
     academic_rank?: string;
     employment_type?: string;
     spreadsheet_name?: string;
+    spreadsheet_aliases?: string[] | null;
+    all_spreadsheet_aliases?: string[];
     program_id?: number;
     program?: Program;
     employment_start_date?: string | null;
@@ -309,6 +313,39 @@ export default function FacultyAttendanceIndex({
             week: selectedWeek,
             period: selectedPeriod,
         }, { preserveState: true, preserveScroll: true });
+    };
+
+    const [editingAliasFaculty, setEditingAliasFaculty] = useState<Faculty | null>(null);
+    const [aliasDraftList, setAliasDraftList] = useState<string[]>([]);
+    const [isSavingAliases, setIsSavingAliases] = useState(false);
+
+    const openAliasModal = (faculty: Faculty) => {
+        const current = faculty.all_spreadsheet_aliases && faculty.all_spreadsheet_aliases.length > 0
+            ? faculty.all_spreadsheet_aliases
+            : faculty.spreadsheet_aliases && faculty.spreadsheet_aliases.length > 0
+                ? faculty.spreadsheet_aliases
+                : faculty.spreadsheet_name
+                    ? [faculty.spreadsheet_name]
+                    : [];
+        setEditingAliasFaculty(faculty);
+        setAliasDraftList(current);
+    };
+
+    const handleSaveAliases = (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!editingAliasFaculty || isSavingAliases) return;
+        setIsSavingAliases(true);
+        router.post(
+            `/faculties/${editingAliasFaculty.id}/spreadsheet-aliases`,
+            { spreadsheet_aliases: aliasDraftList },
+            {
+                preserveScroll: true,
+                onSuccess: () => {
+                    setEditingAliasFaculty(null);
+                },
+                onFinish: () => setIsSavingAliases(false),
+            }
+        );
     };
 
     const handleSync = () => {
@@ -2271,18 +2308,55 @@ export default function FacultyAttendanceIndex({
                                         <th className="px-4 py-3 font-semibold">Faculty Member</th>
                                         <th className="px-4 py-3 font-semibold">Program</th>
                                         <th className="px-4 py-3 font-semibold">Academic Rank</th>
-                                        <th className="px-4 py-3 font-semibold">Sheet Alias</th>
+                                        <th className="px-4 py-3 font-semibold">Spreadsheet Aliases</th>
+                                        <th className="px-4 py-3 font-semibold text-right">Action</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-border">
-                                    {faculties.map(f => (
-                                        <tr key={f.id} className="hover:bg-muted/30">
-                                            <td className="px-4 py-3 font-bold text-foreground">{f.first_name} {f.last_name}</td>
-                                            <td className="px-4 py-3">{f.program?.code || 'CIDS'}</td>
-                                            <td className="px-4 py-3 text-muted-foreground">{f.academic_rank || 'Faculty'}</td>
-                                            <td className="px-4 py-3 font-mono text-[11px]">{f.spreadsheet_name || f.last_name}</td>
-                                        </tr>
-                                    ))}
+                                    {faculties.map(f => {
+                                        const aliases = f.all_spreadsheet_aliases?.length
+                                            ? f.all_spreadsheet_aliases
+                                            : f.spreadsheet_aliases?.length
+                                                ? f.spreadsheet_aliases
+                                                : f.spreadsheet_name
+                                                    ? [f.spreadsheet_name]
+                                                    : [];
+
+                                        return (
+                                            <tr key={f.id} className="hover:bg-muted/30">
+                                                <td className="px-4 py-3 font-bold text-foreground">{f.first_name} {f.last_name}</td>
+                                                <td className="px-4 py-3">{f.program?.code || 'CIDS'}</td>
+                                                <td className="px-4 py-3 text-muted-foreground">{f.academic_rank || 'Faculty'}</td>
+                                                <td className="px-4 py-3">
+                                                    {aliases.length > 0 ? (
+                                                        <div className="flex flex-wrap gap-1">
+                                                            {aliases.map((alias, idx) => (
+                                                                <span
+                                                                    key={`${alias}-${idx}`}
+                                                                    className="inline-flex items-center px-2 py-0.5 rounded-md font-mono text-[11px] bg-amber-500/10 text-amber-800 dark:text-amber-300 border border-amber-500/25"
+                                                                >
+                                                                    {alias}
+                                                                </span>
+                                                            ))}
+                                                        </div>
+                                                    ) : (
+                                                        <span className="font-mono text-[11px] text-muted-foreground">{f.last_name} (default)</span>
+                                                    )}
+                                                </td>
+                                                <td className="px-4 py-3 text-right">
+                                                    <Button
+                                                        type="button"
+                                                        variant="outline"
+                                                        size="sm"
+                                                        onClick={() => openAliasModal(f)}
+                                                        className="h-7 text-[11px] font-semibold"
+                                                    >
+                                                        Manage Aliases
+                                                    </Button>
+                                                </td>
+                                            </tr>
+                                        );
+                                    })}
                                 </tbody>
                             </table>
                         </div>
@@ -2361,6 +2435,41 @@ export default function FacultyAttendanceIndex({
                     </div>
                 )}
             </div>
+
+            {/* Manage Multiple Spreadsheet Aliases Modal */}
+            <Dialog open={!!editingAliasFaculty} onOpenChange={(open) => !open && setEditingAliasFaculty(null)}>
+                <DialogContent className="sm:max-w-[520px]">
+                    <DialogHeader>
+                        <DialogTitle>Manage Spreadsheet Aliases</DialogTitle>
+                        <DialogDescription className="text-xs">
+                            Map all Google Sheets name variations for{' '}
+                            <strong className="text-foreground">
+                                {editingAliasFaculty ? `${editingAliasFaculty.first_name} ${editingAliasFaculty.last_name}` : ''}
+                            </strong>
+                            . Matching attendance and schedule records will be linked automatically.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <form onSubmit={handleSaveAliases} className="space-y-4 pt-2">
+                        <SpreadsheetAliasesInput
+                            aliases={aliasDraftList}
+                            onChange={setAliasDraftList}
+                            placeholder="e.g. Panaligan, K. or Panaligan, A."
+                        />
+                        <DialogFooter>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => setEditingAliasFaculty(null)}
+                            >
+                                Cancel
+                            </Button>
+                            <Button type="submit" disabled={isSavingAliases}>
+                                {isSavingAliases ? 'Saving...' : 'Save Aliases'}
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                </DialogContent>
+            </Dialog>
         </AppLayout>
     );
 }

@@ -35,11 +35,24 @@ class MeetingController extends Controller
                 $q->orWhere(function ($sub) use ($scopeCollegeId) {
                     $sub->whereNull('program_id')
                         ->where(function ($orgQ) use ($scopeCollegeId) {
-                            $orgQ->whereHas('organizer', function ($uq) use ($scopeCollegeId) {
-                                $uq->where('college_id', $scopeCollegeId)
-                                    ->orWhereNull('college_id');
-                            })
-                                ->orWhereDoesntHave('organizer');
+                            $orgQ->whereHas('organizer.faculty.program', fn ($pq) => $pq->where('college_id', $scopeCollegeId))
+                                ->orWhereHas('organizer.scopedRoleAssignments', function ($aq) use ($scopeCollegeId) {
+                                    $aq->where('status', 'Active')
+                                        ->where(function ($sq) use ($scopeCollegeId) {
+                                            $sq->where('college_id', $scopeCollegeId)
+                                                ->orWhereHas('program', fn ($pq) => $pq->where('college_id', $scopeCollegeId));
+                                        });
+                                })
+                                ->orWhereDoesntHave('organizer')
+                                ->orWhere(function ($instOrgQ) {
+                                    $instOrgQ->whereDoesntHave('organizer.faculty.program')
+                                        ->whereDoesntHave('organizer.scopedRoleAssignments', function ($aq) {
+                                            $aq->where('status', 'Active')
+                                                ->where(function ($sq) {
+                                                    $sq->whereNotNull('college_id')->orWhereNotNull('program_id');
+                                                });
+                                        });
+                                });
                         });
                 });
             });

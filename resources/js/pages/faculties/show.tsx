@@ -1,4 +1,5 @@
 import AppLayout from '@/layouts/app-layout';
+import { SpreadsheetAliasesInput } from '@/components/spreadsheet-aliases-input';
 import { type BreadcrumbItem, type SharedData } from '@/types';
 import { Head, router, usePage } from '@inertiajs/react';
 import {
@@ -85,6 +86,8 @@ interface Faculty {
     program_id?: number | null;
     program?: Program;
     spreadsheet_name?: string | null;
+    spreadsheet_aliases?: string[] | null;
+    all_spreadsheet_aliases?: string[];
 }
 
 interface Period {
@@ -290,11 +293,19 @@ export default function FacultyProfileShow({
 
     // Edit Faculty Modal State
     const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+    const initialAliases = faculty.all_spreadsheet_aliases && faculty.all_spreadsheet_aliases.length > 0
+        ? faculty.all_spreadsheet_aliases
+        : faculty.spreadsheet_aliases && faculty.spreadsheet_aliases.length > 0
+            ? faculty.spreadsheet_aliases
+            : faculty.spreadsheet_name
+                ? [faculty.spreadsheet_name]
+                : [];
     const [editForm, setEditForm] = useState({
         first_name: faculty.first_name || '',
         last_name: faculty.last_name || '',
         faculty_id: faculty.faculty_id || '',
-        spreadsheet_name: faculty.spreadsheet_name || '',
+        spreadsheet_name: initialAliases[0] || '',
+        spreadsheet_aliases: initialAliases,
         academic_rank: faculty.academic_rank || 'Assistant Professor I',
         employment_type: faculty.employment_type || 'Full-time',
         status: faculty.status || 'Active',
@@ -2174,22 +2185,24 @@ export default function FacultyProfileShow({
                             </div>
                         </div>
 
-                        {/* Lab Schedule / Spreadsheet Name Alias */}
-                        <div className="space-y-1 rounded-lg bg-muted/40 p-2.5 border border-border/60">
+                        {/* Lab Schedule / Spreadsheet Name Aliases */}
+                        <div className="space-y-1.5 rounded-lg bg-muted/40 p-2.5 border border-border/60">
                             <div className="flex items-center justify-between">
-                                <label className="text-xs font-semibold">Spreadsheet / Schedule Name Alias</label>
-                                <span className="text-[10px] text-muted-foreground">Google Sheet alias</span>
+                                <label className="text-xs font-semibold">Spreadsheet / Schedule Name Aliases</label>
+                                <span className="text-[10px] text-muted-foreground">Multiple Google Sheet aliases</span>
                             </div>
-                            <input
-                                type="text"
-                                value={editForm.spreadsheet_name}
-                                onChange={(e) => setEditForm({ ...editForm, spreadsheet_name: e.target.value })}
-                                placeholder="e.g. ROXAS or Santos, M."
-                                className="w-full h-8 px-2.5 rounded-md border border-input bg-background font-mono text-xs"
+                            <SpreadsheetAliasesInput
+                                aliases={editForm.spreadsheet_aliases}
+                                onChange={(aliases) =>
+                                    setEditForm({
+                                        ...editForm,
+                                        spreadsheet_aliases: aliases,
+                                        spreadsheet_name: aliases[0] || '',
+                                    })
+                                }
+                                placeholder="e.g. Panaligan, K. or ROXAS"
+                                compact
                             />
-                            <p className="text-[10px] text-muted-foreground">
-                                Connects lab schedules from Google Sheets without altering or writing to the external spreadsheet.
-                            </p>
                         </div>
 
                         {/* Academic Rank & Employment Type */}

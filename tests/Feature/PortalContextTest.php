@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\College;
 use App\Models\Role;
 use App\Models\ScopedRoleAssignment;
 use App\Models\User;
@@ -196,4 +197,46 @@ test('institution super admin acting in faculty context is constrained by facult
 
     $responseAllowed = $this->actingAs($user)->get('/institution/dashboard');
     $responseAllowed->assertOk();
+});
+
+test('college admin without faculty role can access faculty-attendance and college branding but remains blocked from personal faculty portal', function () {
+    $college = College::create([
+        'code' => 'CIDS',
+        'name' => 'College of Information and Digital Sciences',
+        'type' => 'College',
+    ]);
+
+    $user = User::factory()->create();
+    $collegeAdminRole = Role::firstOrCreate(['name' => 'College Admin'], ['hierarchy_level' => 4, 'portal_type' => 'college_admin']);
+    $superAdminRole = Role::firstOrCreate(['name' => 'Institution Super Admin'], ['hierarchy_level' => 1, 'portal_type' => 'institution_super_admin']);
+
+    // Attach Institution Super Admin role directly too (mirrors System Admin switching to College Admin scope)
+    $user->roles()->attach($superAdminRole->id);
+
+    $collegeAssignment = ScopedRoleAssignment::create([
+        'user_id' => $user->id,
+        'role_id' => $collegeAdminRole->id,
+        'institution' => 'DSSC',
+        'scope_level' => 'College',
+        'college_id' => $college->id,
+        'status' => 'Active',
+    ]);
+
+    // 1. /faculty-attendance must NOT be mistakenly caught by /faculty/* portal isolation
+    $this->actingAs($user)
+        ->withSession(['active_role_assignment_id' => $collegeAssignment->id])
+        ->get('/faculty-attendance')
+        ->assertOk();
+
+    // 2. /college/settings/branding must resolve active college assignment case-insensitively
+    $this->actingAs($user)
+        ->withSession(['active_role_assignment_id' => $collegeAssignment->id])
+        ->get('/college/settings/branding')
+        ->assertOk();
+
+    // 3. Personal Faculty Self-Service Portal (/faculty/dashboard) still enforces faculty context
+    $this->actingAs($user)
+        ->withSession(['active_role_assignment_id' => $collegeAssignment->id])
+        ->get('/faculty/dashboard')
+        ->assertForbidden();
 });

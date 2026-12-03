@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Faculty;
 
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Schedule\CalendarController;
+use App\Http\Controllers\TvDisplayController;
 use App\Models\AcademicPeriod;
 use App\Models\Accomplishment;
 use App\Models\Activity;
@@ -27,15 +28,19 @@ use App\Models\RoomSchedule;
 use App\Models\Submission;
 use App\Models\Task;
 use App\Services\AI\AccomplishmentExtractorService;
+use App\Services\Compliance\RequirementObligationService;
 use App\Services\ComplianceService;
 use App\Services\GoogleDrive\GoogleDriveEvidenceService;
 use App\Services\Qms\DocumentControlService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response;
+use InvalidArgumentException;
 
 class FacultyPortalController extends Controller
 {
@@ -899,24 +904,49 @@ class FacultyPortalController extends Controller
     }
 
     /**
-     * 8. My Requirements
+     * 8. My Requirements (Consolidated requirement cards with expandable per-course/per-section obligations)
      */
     public function requirements(Request $request): Response
     {
+        ComplianceService::syncPendingSubmissions();
+
         $faculty = $this->resolveFaculty($request);
 
         $academicPeriods = AcademicPeriod::orderByDesc('is_current')->orderByDesc('start_date')->get();
         $currentPeriod = $academicPeriods->firstWhere('is_current', true) ?? $academicPeriods->first();
 
-        $requirementsQuery = Requirement::query();
-        if ($faculty?->program_id) {
-            $requirementsQuery->where(function ($q) use ($faculty) {
-                $q->whereNull('program_id')->orWhere('program_id', $faculty->program_id);
+        $submissionsByReq = $faculty
+            ? Submission::with(['versions', 'reviews.reviewer', 'files'])
+                ->where('faculty_id', $faculty->id)
+                ->activeObligations()
+                ->orderBy('course_code')
+                ->orderBy('id')
+                ->get()
+                ->groupBy('requirement_id')
+            : collect();
+
+        $assignedRequirementIds = $submissionsByReq->keys()->all();
+
+        $requirementsQuery = Requirement::with(['qmsDocument.currentRevision', 'academicPeriod', 'reviewer', 'approver'])
+            ->whereNotIn('status', ['Draft', 'draft']);
+        if ($faculty) {
+            $requirementsQuery->where(function ($q) use ($faculty, $assignedRequirementIds) {
+                if (! empty($assignedRequirementIds)) {
+                    $q->whereIn('id', $assignedRequirementIds);
+                }
+                $q->orWhere(function ($sub) use ($faculty) {
+                    $sub->where('submission_scope', Requirement::SCOPE_PER_FACULTY)
+                        ->where(function ($progQ) use ($faculty) {
+                            $progQ->whereNull('program_id');
+                            if ($faculty->program_id) {
+                                $progQ->orWhere('program_id', $faculty->program_id)
+                                    ->orWhereJsonContains('applicable_programs', (int) $faculty->program_id);
+                            }
+                        });
+                });
             });
         }
         $requirements = $requirementsQuery->orderBy('due_date')->get();
-
-        $submissions = $faculty ? Submission::where('faculty_id', $faculty->id)->get()->keyBy('requirement_id') : collect();
 
         $now = Carbon::now();
 
@@ -934,54 +964,139 @@ class FacultyPortalController extends Controller
             'Graduation' => 'Academic Compliance',
         ];
 
-        $items = $requirements->map(function ($req) use ($submissions, $now, $categoryMap) {
-            $sub = $submissions->get($req->id);
+        $totalObligationsAll = 0;
+        $submittedObligationsAll = 0;
+        $approvedObligationsAll = 0;
+        $returnedObligationsAll = 0;
+        $overdueObligationsAll = 0;
+
+        $items = $requirements->map(function (Requirement $req) use (
+            $submissionsByReq,
+            $now,
+            $categoryMap,
+            &$totalObligationsAll,
+            &$submittedObligationsAll,
+            &$approvedObligationsAll,
+            &$returnedObligationsAll,
+            &$overdueObligationsAll
+        ): array {
+            /** @var Collection<int, Submission> $reqSubs */
+            $reqSubs = $submissionsByReq->get($req->id, collect());
+            $applicableSubs = $reqSubs->reject(fn (Submission $s): bool => $s->isExempted());
 
             // Determine category
-            $category = 'Academic Compliance';
-            foreach ($categoryMap as $key => $cat) {
-                if (stripos($req->title, $key) !== false || stripos($req->document_type, $key) !== false || stripos($req->description ?? '', $key) !== false) {
-                    $category = $cat;
-                    break;
+            $category = $req->category ?: 'Academic Compliance';
+            if ($category === 'Teaching and Learning Requirements') {
+                foreach ($categoryMap as $key => $cat) {
+                    if (stripos($req->title, $key) !== false || stripos((string) $req->document_type, $key) !== false) {
+                        $category = $cat;
+                        break;
+                    }
                 }
             }
 
             $dueDate = $req->due_date ? Carbon::parse($req->due_date) : null;
-            $submittedAt = $sub && $sub->submitted_at ? Carbon::parse($sub->submitted_at) : null;
-            $updatedAt = $sub && $sub->updated_at ? Carbon::parse($sub->updated_at) : ($submittedAt ?? ($req->updated_at ? Carbon::parse($req->updated_at) : null));
 
-            // Status normalization:
-            // "Approved", "Under Review", "Pending", "Returned", "Completed"
-            $status = 'Pending';
-            $progress = 0;
-            if ($sub) {
-                if (in_array($sub->status, ['approved', 'accepted'])) {
-                    $status = 'Approved';
-                    $progress = 100;
-                } elseif (in_array($sub->status, ['revision_requested', 'returned'])) {
-                    $status = 'Returned';
-                    $progress = 40;
-                } elseif (in_array($sub->status, ['submitted', 'under_review'])) {
-                    $status = 'Under Review';
-                    $progress = 80;
-                } elseif ($sub->status === 'completed') {
-                    $status = 'Completed';
-                    $progress = 100;
-                } else {
-                    $status = ucfirst(str_replace('_', ' ', $sub->status));
-                    $progress = 50;
+            // Build per-obligation entries
+            $obligations = $reqSubs->map(function (Submission $s) use ($dueDate, $now): array {
+                $wf = $s->resolvedWorkflowStatus();
+                $effDue = $s->effectiveDueDate() ?? $dueDate;
+                $subAt = $s->effectiveSubmittedAt();
+                $isExempted = $s->isExempted();
+                $isOverdue = ! $s->isComplied() && ! $isExempted && ($s->is_overdue || ($effDue !== null && $now->greaterThan($effDue)));
+                $isLate = (bool) $s->is_late || ($s->isComplied() && $effDue !== null && $subAt !== null && $subAt->greaterThan($effDue));
+
+                return [
+                    'id' => $s->id,
+                    'obligation_key' => $s->obligation_key,
+                    'course_id' => $s->course_id,
+                    'course_code' => $s->course_code,
+                    'course_title' => $s->course_title,
+                    'assigned_sections' => $s->assigned_sections ?? [],
+                    'workflow_status' => $wf,
+                    'workflow_label' => Submission::WORKFLOW_LABELS[$wf] ?? 'Not Submitted',
+                    'is_overdue' => $isOverdue,
+                    'is_late' => $isLate,
+                    'is_extended' => (bool) $s->is_extended || $s->revised_due_date !== null,
+                    'is_exempted' => $isExempted,
+                    'submitted_at' => $subAt ? $subAt->format('M d, Y h:i A') : null,
+                    'original_submitted_at' => $s->original_submitted_at ? Carbon::parse($s->original_submitted_at)->format('M d, Y h:i A') : null,
+                    'last_revised_at' => $s->last_revised_at ? Carbon::parse($s->last_revised_at)->format('M d, Y h:i A') : null,
+                    'approved_at' => $s->approved_at ? Carbon::parse($s->approved_at)->format('M d, Y h:i A') : null,
+                    'due_date' => $effDue ? $effDue->format('M d, Y') : '—',
+                    'reviewer_feedback' => $s->reviewer_comments ?: $s->remarks,
+                    'faculty_remarks' => $s->faculty_remarks,
+                    'delivery_mode' => $s->delivery_mode,
+                    'current_version' => (int) ($s->current_version ?? 0),
+                    'file_path' => $s->file_path,
+                    'file_url' => $s->file_path ? Storage::url($s->file_path) : null,
+                    'attachment_name' => $s->file_path ? basename($s->file_path) : null,
+                    'iso_document_code' => $s->iso_document_code,
+                    'iso_revision_number' => $s->iso_revision_number,
+                    'versions' => $s->versions->map(fn ($v): array => [
+                        'id' => $v->id,
+                        'version_number' => (int) $v->version_number,
+                        'file_name' => $v->file_name,
+                        'file_url' => $v->file_path ? Storage::url($v->file_path) : null,
+                        'file_size' => $v->file_size_bytes ? round($v->file_size_bytes / 1024 / 1024, 2).' MB' : null,
+                        'delivery_mode' => $v->delivery_mode,
+                        'faculty_remarks' => $v->faculty_remarks,
+                        'iso_document_code' => $v->iso_document_code,
+                        'iso_revision_number' => $v->iso_revision_number,
+                        'submitted_at' => $v->submitted_at ? Carbon::parse($v->submitted_at)->format('M d, Y h:i A') : '—',
+                    ])->values()->all(),
+                ];
+            })->values()->all();
+
+            $totalObs = max($applicableSubs->count(), $reqSubs->isEmpty() ? 1 : 0);
+            $submittedObs = $applicableSubs->filter(fn (Submission $s): bool => $s->isComplied())->count();
+            $approvedObs = $applicableSubs->filter(fn (Submission $s): bool => $s->isApproved())->count();
+            $returnedObs = $applicableSubs->filter(fn (Submission $s): bool => $s->resolvedWorkflowStatus() === Submission::WORKFLOW_RETURNED)->count();
+            $underReviewObs = $applicableSubs->filter(fn (Submission $s): bool => in_array($s->resolvedWorkflowStatus(), [Submission::WORKFLOW_SUBMITTED, Submission::WORKFLOW_UNDER_REVIEW], true))->count();
+            $overdueObs = $applicableSubs->filter(function (Submission $s) use ($dueDate, $now): bool {
+                if ($s->isComplied()) {
+                    return false;
                 }
+                $effDue = $s->effectiveDueDate() ?? $dueDate;
+
+                return $s->is_overdue || ($effDue !== null && $now->greaterThan($effDue));
+            })->count();
+            $remainingObs = max(0, $totalObs - $submittedObs);
+
+            $totalObligationsAll += $totalObs;
+            $submittedObligationsAll += $submittedObs;
+            $approvedObligationsAll += $approvedObs;
+            $returnedObligationsAll += $returnedObs;
+            $overdueObligationsAll += $overdueObs;
+
+            $completionPct = $totalObs > 0 ? (int) round(($submittedObs / $totalObs) * 100) : 0;
+            $approvalPct = $totalObs > 0 ? (int) round(($approvedObs / $totalObs) * 100) : 0;
+            $isFullySubmitted = $totalObs > 0 && $submittedObs === $totalObs;
+            $requiresApproval = (bool) ($req->requires_approval ?? true);
+            $isFullyCompliant = $totalObs > 0 && ($requiresApproval ? $approvedObs === $totalObs : $isFullySubmitted);
+
+            // Consolidated card status
+            if ($reqSubs->isNotEmpty() && $applicableSubs->isEmpty()) {
+                $status = 'Exempted';
+                $progress = 100;
+            } elseif ($isFullyCompliant) {
+                $status = 'Approved';
+                $progress = 100;
+            } elseif ($returnedObs > 0) {
+                $status = 'Returned';
+                $progress = max(35, $completionPct);
+            } elseif ($isFullySubmitted) {
+                $status = 'Under Review';
+                $progress = 85;
+            } elseif ($submittedObs > 0) {
+                $status = 'In Progress';
+                $progress = $completionPct;
             } else {
-                if ($dueDate && $now->greaterThan($dueDate)) {
-                    $status = 'Pending';
-                    $progress = 0;
-                } else {
-                    $status = 'Pending';
-                    $progress = 0;
-                }
+                $status = 'Pending';
+                $progress = 0;
             }
 
-            // Days left calculation
+            // Days left calculation (whole calendar days)
             $daysLeftText = null;
             $isUrgent = false;
             $daysRemaining = null;
@@ -991,13 +1106,15 @@ class FacultyPortalController extends Controller
                     $isUrgent = true;
                     $daysRemaining = 0;
                 } elseif ($now->greaterThan($dueDate)) {
-                    $diff = (int) $now->diffInDays($dueDate);
-                    $daysLeftText = $diff === 0 ? 'Due Today' : "{$diff} days overdue";
+                    $diff = (int) abs($now->copy()->startOfDay()->diffInDays($dueDate->copy()->startOfDay(), false));
+                    $unit = $diff === 1 ? 'day' : 'days';
+                    $daysLeftText = $diff === 0 ? 'Due Today' : "{$diff} {$unit} overdue";
                     $isUrgent = true;
                     $daysRemaining = -$diff;
                 } else {
-                    $diff = (int) $now->diffInDays($dueDate);
-                    $daysLeftText = $diff === 0 ? 'Due Today' : "{$diff} days left";
+                    $diff = (int) abs($now->copy()->startOfDay()->diffInDays($dueDate->copy()->startOfDay(), false));
+                    $unit = $diff === 1 ? 'day' : 'days';
+                    $daysLeftText = $diff === 0 ? 'Due Today' : "{$diff} {$unit} left";
                     if ($diff <= 3) {
                         $isUrgent = true;
                     }
@@ -1005,44 +1122,73 @@ class FacultyPortalController extends Controller
                 }
             }
 
-            // Submitter/Modifier label
+            $primarySub = $reqSubs->first();
+            $latestUpdatedSub = $reqSubs->sortByDesc('updated_at')->first();
+            $updatedAt = $latestUpdatedSub?->updated_at
+                ? Carbon::parse($latestUpdatedSub->updated_at)
+                : ($req->updated_at ? Carbon::parse($req->updated_at) : null);
+
             $lastUpdatedBy = 'by You';
-            if ($sub && in_array($sub->status, ['approved', 'accepted'])) {
-                $lastUpdatedBy = 'by Dean / Chair';
-            } elseif ($sub && $sub->reviewer_comments) {
-                $lastUpdatedBy = 'by Chairperson';
+            if ($approvedObs > 0 && $approvedObs === $totalObs) {
+                $lastUpdatedBy = 'by Reviewer / Approver';
+            } elseif ($returnedObs > 0) {
+                $lastUpdatedBy = 'Returned by Reviewer';
             }
 
             return [
                 'id' => $req->id,
                 'requirement_id' => $req->id,
-                'submission_id' => $sub?->id,
+                'submission_id' => $primarySub?->id,
                 'title' => $req->title,
                 'description' => $req->description,
                 'category' => $category,
                 'document_type' => $req->document_type ?? 'Document',
+                'submission_scope' => $req->submission_scope ?: Requirement::SCOPE_PER_FACULTY,
+                'scope_label' => $req->scopeLabel(),
+                'exam_period' => $req->exam_period,
+                'submission_instructions' => $req->submission_instructions,
+                'template_file_name' => $req->template_file_name,
+                'template_url' => $req->template_file_path ? route('compliance.requirements.template', $req->id) : null,
+                'required_file_types' => $req->required_file_types ?: 'pdf,docx',
+                'max_file_size_mb' => (int) ($req->max_file_size_mb ?? 25),
+                'required_attachments' => $req->required_attachments ?: [],
+                'requires_approval' => $requiresApproval,
+                'qms_document_code' => $req->qmsDocument?->document_code,
+                'qms_revision_number' => $req->qms_revision_number ?? $req->qmsDocument?->currentRevision?->revision_number,
                 'due_date' => $dueDate ? $dueDate->format('M d, Y') : '—',
                 'due_date_raw' => $dueDate ? $dueDate->toISOString() : null,
                 'days_left' => $daysLeftText,
                 'days_remaining' => $daysRemaining,
                 'is_urgent' => $isUrgent,
-                'is_overdue' => $dueDate && $now->greaterThan($dueDate) && (! $sub || ! $sub->submitted_at),
+                'is_overdue' => $overdueObs > 0 || ($reqSubs->isEmpty() && $dueDate !== null && $now->greaterThan($dueDate)),
                 'status' => $status,
                 'progress' => $progress,
+                'total_obligations' => $totalObs,
+                'submitted_obligations' => $submittedObs,
+                'approved_obligations' => $approvedObs,
+                'under_review_obligations' => $underReviewObs,
+                'returned_obligations' => $returnedObs,
+                'overdue_obligations' => $overdueObs,
+                'remaining_obligations' => $remainingObs,
+                'completion_percentage' => $completionPct,
+                'approval_percentage' => $approvalPct,
+                'is_fully_submitted' => $isFullySubmitted,
+                'is_fully_compliant' => $isFullyCompliant,
+                'obligations' => $obligations,
                 'last_updated' => $updatedAt ? $updatedAt->format('M d, Y') : ($dueDate ? $dueDate->format('M d, Y') : 'Recent'),
                 'last_updated_by' => $lastUpdatedBy,
-                'reviewer_feedback' => $sub?->reviewer_comments,
-                'file_path' => $sub?->file_path,
-                'attachment_name' => $sub?->file_path ? basename($sub->file_path) : null,
+                'reviewer_feedback' => $primarySub?->reviewer_comments ?: $primarySub?->remarks,
+                'file_path' => $primarySub?->file_path,
+                'attachment_name' => $primarySub?->file_path ? basename($primarySub->file_path) : null,
                 'academic_year' => $req->academic_year,
                 'semester' => $req->semester,
             ];
         });
 
-        // Summary Metrics
+        // Summary Metrics (both requirement-level and obligation-level)
         $totalCount = $items->count();
         $approvedCount = $items->filter(fn ($i) => $i['status'] === 'Approved')->count();
-        $underReviewCount = $items->filter(fn ($i) => in_array($i['status'], ['Under Review', 'Pending Review']))->count();
+        $underReviewCount = $items->filter(fn ($i) => in_array($i['status'], ['Under Review', 'Pending Review', 'In Progress']))->count();
         $pendingCount = $items->filter(fn ($i) => $i['status'] === 'Pending')->count();
         $returnedCount = $items->filter(fn ($i) => $i['status'] === 'Returned')->count();
         $completedCount = $items->filter(fn ($i) => in_array($i['status'], ['Approved', 'Completed']))->count();
@@ -1050,24 +1196,32 @@ class FacultyPortalController extends Controller
 
         $metrics = [
             'total' => $totalCount,
+            'total_obligations' => $totalObligationsAll,
+            'submitted_obligations' => $submittedObligationsAll,
+            'approved_obligations' => $approvedObligationsAll,
+            'returned_obligations' => $returnedObligationsAll,
+            'overdue_obligations' => $overdueObligationsAll,
+            'remaining_obligations' => max(0, $totalObligationsAll - $submittedObligationsAll),
+            'obligation_completion_rate' => $totalObligationsAll > 0 ? (int) round(($submittedObligationsAll / $totalObligationsAll) * 100) : 0,
+            'obligation_approval_rate' => $totalObligationsAll > 0 ? (int) round(($approvedObligationsAll / $totalObligationsAll) * 100) : 0,
             'approved' => [
                 'count' => $approvedCount,
-                'percentage' => $totalCount > 0 ? round(($approvedCount / $totalCount) * 100) : 0,
+                'percentage' => $totalCount > 0 ? (int) round(($approvedCount / $totalCount) * 100) : 0,
             ],
             'under_review' => [
                 'count' => $underReviewCount,
-                'percentage' => $totalCount > 0 ? round(($underReviewCount / $totalCount) * 100) : 0,
+                'percentage' => $totalCount > 0 ? (int) round(($underReviewCount / $totalCount) * 100) : 0,
             ],
             'pending' => [
                 'count' => $pendingCount,
-                'percentage' => $totalCount > 0 ? round(($pendingCount / $totalCount) * 100) : 0,
+                'percentage' => $totalCount > 0 ? (int) round(($pendingCount / $totalCount) * 100) : 0,
             ],
             'returned' => [
                 'count' => $returnedCount,
             ],
             'urgent' => [
                 'count' => $urgentCount,
-                'percentage' => $totalCount > 0 ? round(($urgentCount / $totalCount) * 100) : 0,
+                'percentage' => $totalCount > 0 ? (int) round(($urgentCount / $totalCount) * 100) : 0,
             ],
             'completed' => [
                 'count' => $completedCount,
@@ -1183,11 +1337,13 @@ class FacultyPortalController extends Controller
                 if ($dueDate->isToday()) {
                     $daysLeftText = 'Today';
                 } elseif ($now->greaterThan($dueDate)) {
-                    $diff = (int) $now->diffInDays($dueDate);
-                    $daysLeftText = $diff === 0 ? 'Today' : "{$diff} days overdue";
+                    $diff = (int) abs($now->copy()->startOfDay()->diffInDays($dueDate->copy()->startOfDay(), false));
+                    $unit = $diff === 1 ? 'day' : 'days';
+                    $daysLeftText = $diff === 0 ? 'Today' : "{$diff} {$unit} overdue";
                 } else {
-                    $diff = (int) $now->diffInDays($dueDate);
-                    $daysLeftText = $diff === 0 ? 'Today' : "{$diff} days left";
+                    $diff = (int) abs($now->copy()->startOfDay()->diffInDays($dueDate->copy()->startOfDay(), false));
+                    $unit = $diff === 1 ? 'day' : 'days';
+                    $daysLeftText = $diff === 0 ? 'Today' : "{$diff} {$unit} left";
                 }
             }
 
@@ -1282,39 +1438,136 @@ class FacultyPortalController extends Controller
     }
 
     /**
-     * Store submission file
+     * Store or revise an individual requirement obligation (preserves immutable version history).
      */
-    public function submitRequirement(Request $request, Requirement $requirement): RedirectResponse
-    {
+    public function submitRequirement(
+        Request $request,
+        Requirement $requirement,
+        RequirementObligationService $obligationService
+    ): RedirectResponse {
         $faculty = $this->resolveFaculty($request);
         if (! $faculty) {
             return back()->with('error', 'Faculty record not found.');
         }
 
-        $request->validate([
-            'file' => 'nullable|file|max:20480',
-            'notes' => 'nullable|string',
+        $maxKb = max(1024, (int) ($requirement->max_file_size_mb ?? 25) * 1024);
+        $fileRules = ['nullable', 'file', "max:{$maxKb}"];
+
+        $validated = $request->validate([
+            'submission_id' => ['nullable', 'integer', 'exists:submissions,id'],
+            'file' => $fileRules,
+            'notes' => ['nullable', 'string', 'max:2000'],
+            'delivery_mode' => ['nullable', 'string', 'in:Electronic,Physical,Physical & Electronic'],
         ]);
 
-        $filePath = null;
-        if ($request->hasFile('file')) {
-            $filePath = $request->file('file')->store('submissions', 'public');
+        // Resolve the target obligation securely
+        $submission = null;
+        if (! empty($validated['submission_id'])) {
+            $submission = Submission::where('id', (int) $validated['submission_id'])
+                ->where('requirement_id', $requirement->id)
+                ->where('faculty_id', $faculty->id)
+                ->first();
+
+            if (! $submission) {
+                return back()->withErrors([
+                    'submission_id' => 'The selected course/submission obligation does not belong to your account.',
+                ]);
+            }
+        } else {
+            // Backward-compatible fallback for per_faculty requirements
+            $submission = Submission::firstOrCreate(
+                [
+                    'requirement_id' => $requirement->id,
+                    'faculty_id' => $faculty->id,
+                    'obligation_key' => 'faculty',
+                ],
+                [
+                    'status' => 'pending',
+                    'submission_state' => 'pending',
+                    'workflow_status' => Submission::WORKFLOW_NOT_SUBMITTED,
+                    'reconciliation_status' => Submission::RECON_ACTIVE,
+                ]
+            );
         }
 
-        Submission::updateOrCreate(
-            [
-                'requirement_id' => $requirement->id,
-                'faculty_id' => $faculty->id,
-            ],
-            [
-                'file_path' => $filePath,
+        $file = $request->file('file');
+        if ($file && $request->user()) {
+            $obligationService->recordFacultySubmission(
+                $submission,
+                $file,
+                $request->user(),
+                [
+                    'notes' => $validated['notes'] ?? null,
+                    'delivery_mode' => $validated['delivery_mode'] ?? 'Electronic',
+                ]
+            );
+        } else {
+            $submission->update([
                 'status' => 'submitted',
+                'workflow_status' => Submission::WORKFLOW_SUBMITTED,
                 'submitted_at' => Carbon::now(),
-                'reviewer_comments' => $request->input('notes'),
-            ]
-        );
+                'original_submitted_at' => $submission->original_submitted_at ?? Carbon::now(),
+                'faculty_remarks' => $validated['notes'] ?? $submission->faculty_remarks,
+                'delivery_mode' => $validated['delivery_mode'] ?? 'Electronic',
+            ]);
+        }
 
-        return back()->with('success', 'Document submitted successfully. Status is now Pending Review.');
+        TvDisplayController::bustCache();
+
+        $courseHint = $submission->course_code ? " for {$submission->course_code}" : '';
+
+        return back()->with('success', "Document submitted{$courseHint} (v{$submission->fresh()->current_version}). Status is now Submitted for Review.");
+    }
+
+    /**
+     * Bulk course-mapped submission: each uploaded document must be explicitly mapped to a unique obligation.
+     */
+    public function bulkSubmitRequirement(
+        Request $request,
+        Requirement $requirement,
+        RequirementObligationService $obligationService
+    ): RedirectResponse {
+        $faculty = $this->resolveFaculty($request);
+        if (! $faculty) {
+            return back()->with('error', 'Faculty record not found.');
+        }
+
+        $maxKb = max(1024, (int) ($requirement->max_file_size_mb ?? 25) * 1024);
+
+        $validated = $request->validate([
+            'mappings' => ['required', 'array', 'min:1'],
+            'mappings.*.submission_id' => ['required', 'integer', 'distinct', 'exists:submissions,id'],
+            'mappings.*.file' => ['required', 'file', "max:{$maxKb}"],
+            'mappings.*.notes' => ['nullable', 'string', 'max:1000'],
+            'delivery_mode' => ['nullable', 'string', 'in:Electronic,Physical,Physical & Electronic'],
+        ], [
+            'mappings.*.submission_id.distinct' => 'Each uploaded file must be mapped to a distinct course obligation to prevent duplicate submissions.',
+        ]);
+
+        try {
+            $mappings = [];
+            foreach ($validated['mappings'] as $idx => $entry) {
+                $mappings[] = [
+                    'submission_id' => (int) $entry['submission_id'],
+                    'file' => $request->file("mappings.{$idx}.file"),
+                    'notes' => $entry['notes'] ?? null,
+                    'delivery_mode' => $validated['delivery_mode'] ?? 'Electronic',
+                ];
+            }
+
+            $processed = $obligationService->bulkMapAndSubmit(
+                $requirement,
+                $faculty,
+                $mappings,
+                $request->user()
+            );
+        } catch (InvalidArgumentException $e) {
+            return back()->withErrors(['mappings' => $e->getMessage()]);
+        }
+
+        TvDisplayController::bustCache();
+
+        return back()->with('success', count($processed).' course document(s) mapped and submitted successfully.');
     }
 
     /**
@@ -2694,7 +2947,16 @@ class FacultyPortalController extends Controller
         }) : collect();
 
         // Also gather contextual alerts from announcements, upcoming deadlines, etc.
-        $recentAnnouncements = Announcement::where('status', 'active')
+        $facultyCollege = $faculty?->program?->college ?? $user?->resolveActiveCollege();
+        $recentAnnouncementsQuery = Announcement::where('status', 'active');
+
+        if ($facultyCollege) {
+            $recentAnnouncementsQuery->forCollege($facultyCollege->id, $facultyCollege->code, includeInstitutionWide: true);
+        } else {
+            $recentAnnouncementsQuery->institutionWide();
+        }
+
+        $recentAnnouncements = $recentAnnouncementsQuery
             ->latest('publish_at')
             ->take(5)
             ->get()

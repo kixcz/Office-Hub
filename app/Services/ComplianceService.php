@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Faculty;
 use App\Models\Requirement;
 use App\Models\Submission;
+use App\Services\Compliance\RequirementObligationService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
 
@@ -31,8 +32,29 @@ class ComplianceService
             return;
         }
 
-        $requirements = Requirement::select(['id', 'program_id', 'college_id', 'applicable_programs'])->get();
-        $faculties = Faculty::with('program')->select(['id', 'program_id'])->get();
+        $requirements = Requirement::whereNotIn('status', ['Draft', 'draft', 'Archived', 'archived'])
+            ->select([
+                'id',
+                'program_id',
+                'college_id',
+                'applicable_programs',
+                'submission_scope',
+                'academic_period_id',
+                'academic_year',
+                'semester',
+                'target_faculty_ids',
+                'target_course_ids',
+                'policy_config',
+                'qms_document_id',
+                'qms_revision_number',
+                'status',
+            ])->get();
+        $faculties = Faculty::with('program')
+            ->where(function ($q) {
+                $q->whereNull('status')->orWhereIn('status', ['Active', 'active']);
+            })
+            ->select(['id', 'program_id', 'employment_status', 'status'])
+            ->get();
 
         if ($requirements->isEmpty() || $faculties->isEmpty()) {
             Cache::put(self::SYNC_CACHE_KEY, $signature, 900);
@@ -40,8 +62,21 @@ class ComplianceService
             return;
         }
 
+        // Delegate non-per_faculty (course/section/custom) requirements to RequirementObligationService
+        $obligationService = app(RequirementObligationService::class);
+        $perFacultyRequirements = collect();
+        foreach ($requirements as $requirement) {
+            $scope = $requirement->submission_scope ?: Requirement::SCOPE_PER_FACULTY;
+            if ($scope !== Requirement::SCOPE_PER_FACULTY) {
+                $obligationService->syncObligationsForRequirement($requirement, false);
+            } else {
+                $perFacultyRequirements->push($requirement);
+            }
+        }
+
         // Fetch all existing pairs as a lookup hash set: "reqId_facultyId" => true
-        $existingSubmissions = Submission::select(['requirement_id', 'faculty_id'])
+        $existingSubmissions = Submission::select(['requirement_id', 'faculty_id', 'obligation_key'])
+            ->whereIn('requirement_id', $perFacultyRequirements->pluck('id'))
             ->get()
             ->mapWithKeys(fn ($sub) => [$sub->requirement_id.'_'.$sub->faculty_id => true]);
 
@@ -52,7 +87,7 @@ class ComplianceService
         $toInsert = [];
         $now = now();
 
-        foreach ($requirements as $requirement) {
+        foreach ($perFacultyRequirements as $requirement) {
             $applicablePrograms = is_array($requirement->applicable_programs)
                 ? array_filter($requirement->applicable_programs)
                 : [];
@@ -80,7 +115,11 @@ class ComplianceService
                     $toInsert[] = [
                         'requirement_id' => $requirement->id,
                         'faculty_id' => $faculty->id,
+                        'obligation_key' => 'faculty:'.$faculty->id,
                         'status' => 'pending',
+                        'submission_state' => 'pending',
+                        'workflow_status' => Submission::WORKFLOW_NOT_SUBMITTED,
+                        'reconciliation_status' => 'active',
                         'submitted_at' => null,
                         'file_path' => null,
                         'reviewer_comments' => null,

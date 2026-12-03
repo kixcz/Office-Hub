@@ -25,6 +25,7 @@ use App\Models\ScheduleCandidate;
 use App\Models\ScheduleSwapRequest;
 use App\Models\ScheduleVersion;
 use App\Models\Section;
+use App\Services\Compliance\RequirementObligationService;
 use App\Services\PortalContextService;
 use App\Services\Scheduling\FacultyLoadingOptimizationService;
 use App\Services\Scheduling\GeminiScheduleAssistant;
@@ -1958,6 +1959,9 @@ class SemesterScheduleController extends Controller
             'published_at' => now(),
         ]);
 
+        app(RequirementObligationService::class)
+            ->reconcileForAcademicPeriod($currentPeriod->id, $scopeCollegeId);
+
         return back()->with('success', "Faculty loading {$version} published. Review window open until {$pub->review_window_closes_at->format('M d, Y')}.");
     }
 
@@ -1980,6 +1984,9 @@ class SemesterScheduleController extends Controller
             'locked_at' => now(),
             'lock_notes' => 'Faculty loading locked and finalized for timetable generation.',
         ]);
+
+        app(RequirementObligationService::class)
+            ->reconcileForAcademicPeriod($currentPeriod->id, $scopeCollegeId);
 
         return back()->with('success', "Faculty loading {$pub->version} locked. Timetable generation unlocked.");
     }

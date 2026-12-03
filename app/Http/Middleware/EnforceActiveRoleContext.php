@@ -25,31 +25,30 @@ class EnforceActiveRoleContext
 
         // Initialize active portal assignment context
         $active = $this->portalService->getActiveAssignment($user, $request);
-        $path = $request->path();
 
-        // 1. Enforce VPAA Routes isolation
-        if (str_starts_with($path, 'vpaa')) {
+        // 1. Enforce VPAA Routes isolation (exact segment match, e.g. /vpaa or /vpaa/*)
+        if ($request->is('vpaa', 'vpaa/*')) {
             if ($active['portal_type'] !== 'vpaa' && $active['portal_type'] !== 'institution_super_admin') {
                 abort(403, "Access Denied. Your active workspace context is '{$active['display_label']}'. To access academic executive oversight, please switch to the VPAA Academic Executive portal using the header switcher.");
             }
         }
 
-        // 2. Enforce VPAF Routes isolation
-        if (str_starts_with($path, 'vpaf')) {
+        // 2. Enforce VPAF Routes isolation (exact segment match, e.g. /vpaf or /vpaf/*)
+        if ($request->is('vpaf', 'vpaf/*')) {
             if ($active['portal_type'] !== 'vpaf' && $active['portal_type'] !== 'institution_super_admin') {
                 abort(403, "Access Denied. Your active workspace context is '{$active['display_label']}'. To access executive oversight, please switch to the VPAF Executive portal using the header switcher.");
             }
         }
 
-        // 3. Enforce Institution Super Admin Routes isolation
-        if (str_starts_with($path, 'institution')) {
+        // 3. Enforce Institution Super Admin Routes isolation (exact segment match, e.g. /institution or /institution/*)
+        if ($request->is('institution', 'institution/*')) {
             if ($active['portal_type'] !== 'institution_super_admin') {
                 abort(403, "Access Denied. Your active workspace context is '{$active['display_label']}'. To access central governance, please switch to the Institution Super Admin portal using the header switcher.");
             }
         }
 
-        // 3. Enforce Faculty Portal isolation
-        if (str_starts_with($path, 'faculty')) {
+        // 4. Enforce Faculty Self-Service Portal isolation (strictly /faculty or /faculty/*, NOT /faculty-attendance)
+        if ($request->is('faculty', 'faculty/*')) {
             if ($active['portal_type'] !== 'faculty') {
                 // If the user has a faculty assignment, instruct them to switch
                 $available = $this->portalService->getUserAvailableAssignments($user);

@@ -88,10 +88,12 @@ class ComplianceTrackerController extends Controller
             return $r->due_date && Carbon::parse($r->due_date)->greaterThanOrEqualTo($now->copy()->subDays(1));
         })->sortBy('due_date')->take(3)->map(function ($r) use ($now) {
             $d = Carbon::parse($r->due_date);
-            $diff = $now->diffInDays($d, false);
+            $diff = (int) $now->copy()->startOfDay()->diffInDays($d->copy()->startOfDay(), false);
             $badge = $diff < 0 ? 'Overdue' : ($diff <= 3 ? 'Due Soon' : 'Upcoming');
             $badgeColor = $diff < 0 ? 'rose' : ($diff <= 3 ? 'amber' : 'blue');
-            $daysLeft = $diff < 0 ? abs($diff).' days overdue' : ($diff === 0 ? 'Due Today' : "{$diff} days left");
+            $absDiff = abs($diff);
+            $unit = $absDiff === 1 ? 'day' : 'days';
+            $daysLeft = $diff < 0 ? "{$absDiff} {$unit} overdue" : ($diff === 0 ? 'Due Today' : "{$diff} {$unit} left");
 
             return [
                 'day' => $d->format('d'),

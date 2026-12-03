@@ -15,13 +15,25 @@ const breadcrumbs: BreadcrumbItem[] = [
     },
 ];
 
-export default function AnnouncementCreate() {
+interface CollegeOption {
+    id: number;
+    code: string;
+    name: string;
+}
+
+interface Props {
+    activeCollege?: CollegeOption | null;
+    colleges?: CollegeOption[];
+}
+
+export default function AnnouncementCreate({ activeCollege = null, colleges = [] }: Props) {
     const { data, setData, post, processing, errors } = useForm({
         title: '',
         message: '',
         category: '',
         priority: 'normal',
         destination: 'public',
+        college_code: activeCollege ? activeCollege.code : 'ALL',
         status: 'draft',
         publish_at: '',
         expire_at: '',
@@ -41,7 +53,11 @@ export default function AnnouncementCreate() {
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                     <div>
                         <h1 className="text-2xl font-bold tracking-tight">Create Announcement</h1>
-                        <p className="text-sm text-muted-foreground">Draft a new announcement for the CIDS Office Hub.</p>
+                        <p className="text-sm text-muted-foreground">
+                            {activeCollege
+                                ? `Draft a new announcement for ${activeCollege.name} (${activeCollege.code}).`
+                                : 'Draft a new announcement for the institution or a specific college.'}
+                        </p>
                     </div>
                     
                     <Link
@@ -56,6 +72,34 @@ export default function AnnouncementCreate() {
                 <div className="rounded-xl border bg-card text-card-foreground shadow flex-1">
                     <form onSubmit={submit} className="p-6 space-y-8 max-w-3xl">
                         <div className="space-y-4">
+                            {activeCollege ? (
+                                <div className="flex items-center justify-between rounded-lg border border-blue-200 dark:border-blue-900 bg-blue-50/70 dark:bg-blue-950/30 px-4 py-2.5 text-sm">
+                                    <span className="font-medium text-blue-900 dark:text-blue-200">Target College Scope</span>
+                                    <span className="font-semibold text-blue-700 dark:text-blue-300">
+                                        {activeCollege.code} — {activeCollege.name}
+                                    </span>
+                                </div>
+                            ) : colleges.length > 0 ? (
+                                <div className="grid gap-2">
+                                    <label htmlFor="college_code" className="text-sm font-medium leading-none">
+                                        Target College
+                                    </label>
+                                    <select
+                                        id="college_code"
+                                        value={data.college_code}
+                                        onChange={(e) => setData('college_code', e.target.value)}
+                                        className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                                    >
+                                        <option value="ALL">All Colleges (Institution-Wide)</option>
+                                        {colleges.map((college) => (
+                                            <option key={college.id} value={college.code}>
+                                                {college.code} — {college.name}
+                                            </option>
+                                        ))}
+                                    </select>
+                                    {errors.college_code && <p className="text-sm font-medium text-destructive">{errors.college_code}</p>}
+                                </div>
+                            ) : null}
                             <div className="grid gap-2">
                                 <label htmlFor="title" className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
                                     Title *

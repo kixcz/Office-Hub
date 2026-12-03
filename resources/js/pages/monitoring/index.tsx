@@ -56,6 +56,8 @@ interface Faculty {
     academic_rank?: string | null;
     photo_url?: string | null;
     spreadsheet_name?: string | null;
+    spreadsheet_aliases?: string[] | null;
+    all_spreadsheet_aliases?: string[];
     program_id?: number | null;
     program?: Program | null;
 }
@@ -744,11 +746,18 @@ export default function MonitoringIndex({ rooms = [], schedules = [], faculties 
                                     className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                 >
                                     <option value="">-- No Faculty Connected (Unlinked) --</option>
-                                    {faculties.map((f) => (
-                                        <option key={f.id} value={f.id}>
-                                            {f.title_name || `${f.first_name} ${f.last_name}`} ({f.program?.code || 'Faculty'}) {f.spreadsheet_name ? `[Sheet: ${f.spreadsheet_name}]` : ''}
-                                        </option>
-                                    ))}
+                                    {faculties.map((f) => {
+                                        const aliases = f.all_spreadsheet_aliases?.length
+                                            ? f.all_spreadsheet_aliases
+                                            : f.spreadsheet_name
+                                                ? [f.spreadsheet_name]
+                                                : [];
+                                        return (
+                                            <option key={f.id} value={f.id}>
+                                                {f.title_name || `${f.first_name} ${f.last_name}`} ({f.program?.code || 'Faculty'}) {aliases.length > 0 ? `[Sheet: ${aliases.join(' | ')}]` : ''}
+                                            </option>
+                                        );
+                                    })}
                                 </select>
                                 <p className="text-[11px] text-muted-foreground">
                                     Selecting a faculty member links this schedule to their workload and profile dossier.

@@ -162,6 +162,13 @@ Route::middleware(['auth'])->group(function () {
 
     // Compliance Section
     Route::prefix('compliance')->name('compliance.')->group(function () {
+        Route::post('requirements/preview-publication', [RequirementController::class, 'previewPublication'])->name('requirements.preview-publication');
+        Route::post('requirements/{requirement}/publish', [RequirementController::class, 'publish'])->name('requirements.publish');
+        Route::get('requirements/{requirement}/export-data', [RequirementController::class, 'exportData'])->name('requirements.export-data');
+        Route::get('requirements/{requirement}/export-docx', [RequirementController::class, 'exportDocx'])->name('requirements.export-docx');
+        Route::get('requirements/{requirement}/template', [RequirementController::class, 'downloadTemplate'])->name('requirements.template');
+        Route::post('requirements/{requirement}/sync-loading', [RequirementController::class, 'syncLoading'])->name('requirements.sync-loading');
+        Route::post('requirements/{requirement}/submissions/{submission}/resolve-reconciliation', [RequirementController::class, 'resolveReconciliation'])->name('requirements.submissions.resolve-reconciliation');
         Route::post('requirements/{requirement}/extend-deadline', [RequirementController::class, 'extendDeadline'])->name('requirements.extend-deadline');
         Route::post('requirements/{requirement}/remind', [RequirementController::class, 'sendReminder'])->name('requirements.remind');
         Route::post('requirements/{requirement}/close', [RequirementController::class, 'closeRequirement'])->name('requirements.close');
@@ -452,6 +459,7 @@ Route::middleware(['auth'])->group(function () {
 
     // Faculty Management
     Route::post('/faculties/{faculty}/assign-role', [FacultyController::class, 'assignRole'])->name('faculties.assign-role');
+    Route::post('/faculties/{faculty}/spreadsheet-aliases', [FacultyController::class, 'updateSpreadsheetAliases'])->name('faculties.spreadsheet-aliases.update');
     Route::resource('faculties', FacultyController::class);
 
     // Operations -> Facility & Room Problem Reports (Dean / Super Admin)
@@ -538,6 +546,7 @@ Route::middleware(['auth'])->group(function () {
 
         Route::get('/requirements', [FacultyPortalController::class, 'requirements'])->name('requirements');
         Route::post('/requirements/{requirement}/submit', [FacultyPortalController::class, 'submitRequirement'])->name('requirements.submit');
+        Route::post('/requirements/{requirement}/bulk-submit', [FacultyPortalController::class, 'bulkSubmitRequirement'])->name('requirements.bulk-submit');
         Route::get('/submissions', [FacultyPortalController::class, 'submissions'])->name('submissions');
 
         Route::get('/tasks', [FacultyPortalController::class, 'tasks'])->name('tasks');

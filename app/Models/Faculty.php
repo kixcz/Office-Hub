@@ -17,6 +17,7 @@ class Faculty extends Model
         'first_name',
         'last_name',
         'spreadsheet_name',
+        'spreadsheet_aliases',
         'faculty_id',
         'academic_rank',
         'employment_type',
@@ -45,6 +46,7 @@ class Faculty extends Model
     protected function casts(): array
     {
         return [
+            'spreadsheet_aliases' => 'array',
             'employment_date' => 'date',
             'employment_start_date' => 'date',
             'employment_end_date' => 'date',
@@ -59,6 +61,7 @@ class Faculty extends Model
         'full_name',
         'title_name',
         'employee_id',
+        'all_spreadsheet_aliases',
     ];
 
     /**
@@ -246,5 +249,186 @@ class Faculty extends Model
     public function travelOrders()
     {
         return $this->hasMany(TravelOrder::class);
+    }
+
+    /**
+     * Normalize an array or semicolon/newline-delimited string into a unique list of trimmed aliases.
+     *
+     * @param  array<int, mixed>|string|null  $aliases
+     * @return array<int, string>
+     */
+    public static function normalizeSpreadsheetAliases(array|string|null $aliases, ?string $primaryName = null): array
+    {
+        $rawList = [];
+
+        if (is_string($aliases)) {
+            $rawList = preg_split('/[\r\n;|]+/', $aliases) ?: [];
+        } elseif (is_array($aliases)) {
+            foreach ($aliases as $entry) {
+                if (is_string($entry)) {
+                    $split = preg_split('/[\r\n;|]+/', $entry) ?: [];
+                    $rawList = array_merge($rawList, $split);
+                }
+            }
+        }
+
+        if ($primaryName !== null && trim($primaryName) !== '') {
+            $primarySplit = preg_split('/[\r\n;|]+/', $primaryName) ?: [];
+            $rawList = array_merge($primarySplit, $rawList);
+        }
+
+        $deduped = [];
+        $seen = [];
+
+        foreach ($rawList as $item) {
+            $cleaned = trim((string) $item);
+            if ($cleaned === '') {
+                continue;
+            }
+
+            $key = strtolower($cleaned);
+            if (! isset($seen[$key])) {
+                $seen[$key] = true;
+                $deduped[] = $cleaned;
+            }
+        }
+
+        return $deduped;
+    }
+
+    /**
+     * Return all spreadsheet aliases mapped to this faculty (primary spreadsheet_name + spreadsheet_aliases).
+     *
+     * @return array<int, string>
+     */
+    public function getSpreadsheetAliasesList(): array
+    {
+        return self::normalizeSpreadsheetAliases($this->spreadsheet_aliases ?? [], $this->spreadsheet_name);
+    }
+
+    /**
+     * Accessor for serialized all_spreadsheet_aliases attribute.
+     *
+     * @return array<int, string>
+     */
+    public function getAllSpreadsheetAliasesAttribute(): array
+    {
+        return $this->getSpreadsheetAliasesList();
+    }
+
+    /**
+     * Check whether a raw spreadsheet instructor name matches any mapped alias on this faculty.
+     */
+    public function matchesSpreadsheetAlias(?string $raw): bool
+    {
+        $needle = strtolower(trim((string) $raw));
+        if ($needle === '') {
+            return false;
+        }
+
+        foreach ($this->getSpreadsheetAliasesList() as $alias) {
+            if (strtolower(trim($alias)) === $needle) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Append a spreadsheet alias without overwriting existing mapped aliases.
+     */
+    public function addSpreadsheetAlias(?string $alias, bool $save = true): bool
+    {
+        $cleaned = trim((string) $alias);
+        if ($cleaned === '') {
+            return false;
+        }
+
+        $current = $this->getSpreadsheetAliasesList();
+        $exists = collect($current)->contains(fn (string $existing) => strtolower($existing) === strtolower($cleaned));
+
+        if (! $exists) {
+            $current[] = $cleaned;
+        }
+
+        $this->spreadsheet_aliases = $current;
+        if (empty($this->spreadsheet_name)) {
+            $this->spreadsheet_name = $current[0] ?? $cleaned;
+        }
+
+        if ($save) {
+            $this->save();
+        }
+
+        return ! $exists;
+    }
+
+    /**
+     * Replace the faculty's spreadsheet aliases list and keep spreadsheet_name synced to the primary alias.
+     *
+     * @param  array<int, mixed>|string|null  $aliases
+     */
+    public function syncSpreadsheetAliases(array|string|null $aliases, ?string $primaryName = null, bool $save = true): array
+    {
+        $normalized = self::normalizeSpreadsheetAliases($aliases, $primaryName);
+
+        $this->spreadsheet_aliases = $normalized !== [] ? $normalized : null;
+        $this->spreadsheet_name = $normalized[0] ?? null;
+
+        if ($save) {
+            $this->save();
+        }
+
+        return $normalized;
+    }
+
+    /**
+     * Auto-link unlinked schedules, monitoring snapshots, and attendance records matching any mapped alias.
+     */
+    public function linkRecordsForAliases(): void
+    {
+        $aliases = $this->getSpreadsheetAliasesList();
+        if ($aliases === []) {
+            return;
+        }
+
+        $normalizedLower = array_map(fn (string $a) => strtolower(trim($a)), $aliases);
+
+        RoomSchedule::whereNull('faculty_id')
+            ->where(function ($q) use ($aliases) {
+                foreach ($aliases as $alias) {
+                    $q->orWhere('instructor', 'like', "%{$alias}%");
+                }
+            })
+            ->update(['faculty_id' => $this->id]);
+
+        FacilityMonitoring::whereNull('faculty_id')
+            ->where(function ($q) use ($aliases) {
+                foreach ($aliases as $alias) {
+                    $q->orWhere('instructor', 'like', "%{$alias}%");
+                }
+            })
+            ->update(['faculty_id' => $this->id]);
+
+        FacultyAttendance::where(function ($q) {
+            $q->whereNull('faculty_id')->orWhere('faculty_id', $this->id);
+        })
+            ->where(function ($q) use ($normalizedLower) {
+                foreach ($normalizedLower as $lowerAlias) {
+                    $q->orWhereRaw('LOWER(TRIM(instructor_name)) = ?', [$lowerAlias]);
+                }
+            })
+            ->update(['faculty_id' => $this->id]);
+
+        FacultyAttendanceSummary::where(function ($q) {
+            $q->whereNull('faculty_id')->orWhere('faculty_id', $this->id);
+        })
+            ->where(function ($q) use ($normalizedLower) {
+                foreach ($normalizedLower as $lowerAlias) {
+                    $q->orWhereRaw('LOWER(TRIM(instructor_name)) = ?', [$lowerAlias]);
+                }
+            })
+            ->update(['faculty_id' => $this->id]);
     }
 }

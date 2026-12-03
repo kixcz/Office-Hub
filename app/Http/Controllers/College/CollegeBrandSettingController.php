@@ -223,10 +223,26 @@ class CollegeBrandSettingController extends Controller
             }
         }
 
-        // 2. Active scoped assignment with college scope
+        // 2. Active scoped assignment with college scope (case-insensitive scope_type check)
         $activeAssignment = $this->portalService->getActiveAssignment($user, $request);
-        if (($activeAssignment['scope_type'] ?? null) === 'college' && ! empty($activeAssignment['scope_id'])) {
-            return College::find($activeAssignment['scope_id']);
+        $activeScopeType = strtolower((string) ($activeAssignment['scope_type'] ?? ''));
+
+        if ($activeScopeType === 'college') {
+            if (! empty($activeAssignment['scope_id'])) {
+                $college = College::find((int) $activeAssignment['scope_id']);
+                if ($college) {
+                    return $college;
+                }
+            }
+
+            if (! empty($activeAssignment['scope_code'])) {
+                $college = College::whereRaw('UPPER(code) = ?', [strtoupper(trim((string) $activeAssignment['scope_code']))])
+                    ->where('type', '!=', 'Entity')
+                    ->first();
+                if ($college) {
+                    return $college;
+                }
+            }
         }
 
         // 3. Fallback to user's assigned active college

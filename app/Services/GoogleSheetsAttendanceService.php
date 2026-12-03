@@ -134,8 +134,8 @@ class GoogleSheetsAttendanceService
                     strtolower(trim($faculty->last_name)) => $faculty->id,
                     strtolower(trim($faculty->first_name.' '.$faculty->last_name)) => $faculty->id,
                 ];
-                if ($faculty->spreadsheet_name) {
-                    $keys[strtolower(trim($faculty->spreadsheet_name))] = $faculty->id;
+                foreach ($faculty->getSpreadsheetAliasesList() as $alias) {
+                    $keys[strtolower(trim($alias))] = $faculty->id;
                 }
 
                 return $keys;

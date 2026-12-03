@@ -59,8 +59,8 @@ class ClassroomMonitoringController extends Controller
 
         if (! empty($validated['faculty_id']) && $schedule->instructor) {
             $faculty = Faculty::find($validated['faculty_id']);
-            if ($faculty && empty($faculty->spreadsheet_name)) {
-                $faculty->update(['spreadsheet_name' => $schedule->instructor]);
+            if ($faculty) {
+                $faculty->addSpreadsheetAlias($schedule->instructor);
             }
         }
 

@@ -3,10 +3,12 @@
 namespace App\Http\Controllers\Compliance;
 
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\TvDisplayController;
 use App\Models\Program;
 use App\Models\Requirement;
 use App\Models\Submission;
 use App\Services\ComplianceService;
+use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -81,6 +83,8 @@ class SubmissionController extends Controller
 
         $count = count($validated['submission_ids']);
 
+        TvDisplayController::bustCache();
+
         return redirect()->back()->with('success', "{$count} faculty submission(s) recorded successfully.");
     }
 
@@ -95,7 +99,18 @@ class SubmissionController extends Controller
             'status' => ['required', 'string', 'max:50'],
         ]);
 
+        $dueDate = $submission->requirement?->due_date;
+        $submittedAt = Carbon::parse($validated['submitted_at']);
+        $validated['submission_state'] = ($dueDate && $submittedAt->greaterThan($dueDate))
+            ? 'submitted_late'
+            : 'submitted_on_time';
+
+        if (in_array(strtolower($validated['status']), ['approved', 'verified'], true)) {
+            $validated['reviewer_status'] = 'Verified';
+        }
+
         $submission->update($validated);
+        TvDisplayController::bustCache();
 
         return redirect()->back()->with('success', 'Submission updated successfully.');
     }
@@ -108,8 +123,12 @@ class SubmissionController extends Controller
         $submission->update([
             'submitted_at' => null,
             'status' => 'pending',
+            'submission_state' => 'pending',
+            'reviewer_status' => null,
             'reviewer_comments' => null,
         ]);
+
+        TvDisplayController::bustCache();
 
         return redirect()->back()->with('success', 'Submission reverted to pending successfully.');
     }

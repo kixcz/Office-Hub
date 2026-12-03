@@ -318,10 +318,18 @@ class ScheduleSyncReconciliationService
             }
         }
 
-        // Check spreadsheet_name field
-        $bySpreadsheet = $faculties->first(fn ($f) => $this->normalizeString($f->spreadsheet_name) === $norm);
+        // Check spreadsheet aliases (primary spreadsheet_name + all mapped spreadsheet_aliases)
+        $bySpreadsheet = $faculties->first(function ($f) use ($norm) {
+            foreach ($f->getSpreadsheetAliasesList() as $alias) {
+                if ($this->normalizeString($alias) === $norm) {
+                    return true;
+                }
+            }
+
+            return false;
+        });
         if ($bySpreadsheet) {
-            return ['id' => $bySpreadsheet->id, 'confidence' => 99.0, 'label' => "{$bySpreadsheet->first_name} {$bySpreadsheet->last_name}", 'evidence' => 'Matched saved faculty spreadsheet name'];
+            return ['id' => $bySpreadsheet->id, 'confidence' => 99.0, 'label' => "{$bySpreadsheet->first_name} {$bySpreadsheet->last_name}", 'evidence' => 'Matched saved faculty spreadsheet alias'];
         }
 
         // Match by full name or last name

@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { DeleteConfirmDialog } from '@/components/delete-confirm-dialog';
+import { RequirementExportModal } from '@/components/compliance/requirement-export-modal';
 import {
     Dialog,
     DialogContent,
@@ -53,6 +54,12 @@ import {
     ExternalLink,
     Building2,
     CalendarDays,
+    ChevronRight,
+    BookOpen,
+    Layers,
+    ShieldCheck,
+    FileUp,
+    Award,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -77,6 +84,28 @@ interface FacultyMember {
     program?: { code: string; name: string };
 }
 
+interface ObligationSummary {
+    id: number;
+    requirement_id: number;
+    requirement_title: string;
+    exam_period?: string | null;
+    submission_scope: string;
+    course_code?: string | null;
+    course_title?: string | null;
+    assigned_sections: string[];
+    workflow_status: string;
+    workflow_label: string;
+    is_overdue: boolean;
+    is_late: boolean;
+    is_extended: boolean;
+    is_exempted: boolean;
+    submitted_at: string;
+    due_date: string;
+    current_version: number;
+    iso_document_code?: string | null;
+    remarks: string;
+}
+
 interface MatrixCell {
     requirement_id: number;
     requirement_title: string;
@@ -85,6 +114,9 @@ interface MatrixCell {
     color: 'green' | 'amber' | 'red' | 'gray' | 'muted';
     submission_date?: string | null;
     days_info?: string | null;
+    total_obligations?: number;
+    submitted_obligations?: number;
+    approved_obligations?: number;
 }
 
 interface MatrixRow {
@@ -92,10 +124,48 @@ interface MatrixRow {
     faculty_id: number;
     faculty_name: string;
     faculty_email: string;
+    academic_rank?: string;
+    employment_status?: string;
     program_code: string;
     program_name?: string;
     avatar_url?: string | null;
+    total_obligations?: number;
+    submitted_count?: number;
+    approved_count?: number;
+    pending_review_count?: number;
+    missing_count?: number;
+    overdue_count?: number;
+    completion_rate?: number;
+    is_fully_submitted?: boolean;
+    is_fully_compliant?: boolean;
     cells: Record<number, MatrixCell>;
+    obligations?: ObligationSummary[];
+}
+
+interface CourseViewRow {
+    course_code: string;
+    course_title: string;
+    faculty_id: number;
+    faculty_name: string;
+    faculty_avatar?: string | null;
+    program_code: string;
+    assigned_sections: string[];
+    total_obligations: number;
+    submitted_count: number;
+    approved_count: number;
+    missing_count: number;
+    overdue_count: number;
+    completion_rate: number;
+    obligations: {
+        id: number;
+        requirement_id: number;
+        requirement_title: string;
+        exam_period?: string | null;
+        workflow_status: string;
+        workflow_label: string;
+        submitted_at: string;
+        due_date: string;
+    }[];
 }
 
 interface MatrixColumn {
@@ -103,6 +173,9 @@ interface MatrixColumn {
     title: string;
     short_title: string;
     category: string;
+    exam_period?: string | null;
+    submission_scope?: string;
+    scope_label?: string;
     due_date: string;
     raw_due_date?: string;
 }
@@ -113,25 +186,74 @@ interface FolderCard {
     description?: string;
     category: string;
     document_type: string;
+    submission_scope?: string;
+    scope_label?: string;
+    academic_period_id?: number | null;
+    exam_period?: string | null;
     due_date: string;
     due_date_raw?: string;
     status: string;
     health_indicator: 'On Track' | 'Needs Attention' | 'Critical';
     assigned_count: number;
+    total_obligations?: number;
+    submitted_count?: number;
+    approved_count?: number;
     on_time_count: number;
     late_count: number;
     pending_count: number;
     overdue_count: number;
+    flagged_count?: number;
     compliance_rate: number;
+    approval_rate?: number;
     academic_year?: string;
     semester?: string;
     program_id?: number | null;
     applicable_programs?: number[];
+    target_faculty_ids?: number[];
+    target_course_ids?: number[];
     college_id?: number | null;
     grace_period_days?: number;
     required_file_types?: string;
+    max_file_size_mb?: number;
+    required_attachments?: string[];
+    requires_approval?: boolean;
+    submission_instructions?: string | null;
+    template_file_name?: string | null;
+    template_url?: string | null;
+    qms_document_id?: number | null;
+    qms_document_code?: string | null;
+    qms_revision_number?: string | null;
+    reviewer_id?: number | null;
+    approver_id?: number | null;
     naming_convention?: string;
     open_date?: string;
+}
+
+interface AcademicPeriodOption {
+    id: number;
+    name: string;
+    academic_year: string;
+    semester: string;
+    is_current: boolean;
+}
+
+interface QmsDocumentOption {
+    id: number;
+    document_code: string;
+    title: string;
+    revision_number: string;
+}
+
+interface CourseOption {
+    id: number;
+    code: string;
+    title: string;
+}
+
+interface ReviewerOption {
+    id: number;
+    name: string;
+    email: string;
 }
 
 interface AttentionAlert {
@@ -146,19 +268,34 @@ interface AttentionAlert {
 interface Props {
     requirements: any[];
     enhancedFolders: FolderCard[];
+    courseViewRows?: CourseViewRow[];
     programs: Program[];
     faculties: FacultyMember[];
+    academicPeriods?: AcademicPeriodOption[];
+    qmsDocuments?: QmsDocumentOption[];
+    courses?: CourseOption[];
+    reviewers?: ReviewerOption[];
+    scopeOptions?: Record<string, string>;
     filters: {
         period: string;
         program: string;
         faculty: string;
         category: string;
+        exam_period?: string;
+        scope?: string;
+        course?: string;
     };
     kpiCards: {
         active_folders: number;
         active_folders_trend: string;
         expected_faculty: number;
         expected_faculty_trend: string;
+        total_obligations?: number;
+        approved_obligations?: number;
+        pending_review?: number;
+        approval_rate?: number;
+        fully_submitted_faculty?: number;
+        fully_compliant_faculty?: number;
         submitted_on_time: number;
         submitted_on_time_trend: string;
         submitted_late: number;
@@ -194,8 +331,13 @@ interface Props {
 
 export default function ComplianceManagementIndex({
     enhancedFolders = [],
+    courseViewRows = [],
     programs = [],
     faculties = [],
+    academicPeriods = [],
+    qmsDocuments = [],
+    courses = [],
+    reviewers = [],
     filters: initialFilters,
     kpiCards,
     matrix,
@@ -206,21 +348,39 @@ export default function ComplianceManagementIndex({
     const [mainTab, setMainTab] = useState<'overview' | 'requirements'>('overview');
 
     // Filter bar state
-    const [academicPeriod, setAcademicPeriod] = useState(initialFilters?.period || 'AY 2026–2027 • 1st Semester');
+    const [academicPeriod, setAcademicPeriod] = useState(initialFilters?.period || 'all');
     const [selectedProgram, setSelectedProgram] = useState(initialFilters?.program || 'all');
     const [selectedFaculty, setSelectedFaculty] = useState(initialFilters?.faculty || 'all');
     const [selectedCategory, setSelectedCategory] = useState(initialFilters?.category || 'all');
-    const [dateRange, setDateRange] = useState('Aug 1, 2026 - Oct 31, 2026');
+    const [selectedExamPeriod, setSelectedExamPeriod] = useState(initialFilters?.exam_period || 'all');
+    const [selectedScope, setSelectedScope] = useState(initialFilters?.scope || 'all');
+    const [selectedCourse, setSelectedCourse] = useState(initialFilters?.course || 'all');
 
-    // Matrix search & view toggle
+    // Matrix search, interchangeable view toggle (By Faculty / By Course / By Requirement), & expandable rows
     const [matrixSearch, setMatrixSearch] = useState('');
-    const [matrixView, setMatrixView] = useState<'matrix' | 'list'>('matrix');
+    const [matrixView, setMatrixView] = useState<'faculty' | 'course' | 'requirement'>('faculty');
+    const [expandedFacultyIds, setExpandedFacultyIds] = useState<number[]>([]);
+    const [expandedCourseKeys, setExpandedCourseKeys] = useState<string[]>([]);
+
+    const toggleExpandFaculty = (facultyId: number) => {
+        setExpandedFacultyIds((prev) =>
+            prev.includes(facultyId) ? prev.filter((id) => id !== facultyId) : [...prev, facultyId]
+        );
+    };
+
+    const toggleExpandCourse = (key: string) => {
+        setExpandedCourseKeys((prev) =>
+            prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+        );
+    };
 
     // Requirements Tab: Search, Status filter, Category filter, Grid vs List
     const [folderSearch, setFolderSearch] = useState('');
     const [folderCategory, setFolderCategory] = useState('all');
     const [folderStatus, setFolderStatus] = useState('all');
     const [folderView, setFolderView] = useState<'grid' | 'list'>('grid');
+
+    const defaultPeriod = academicPeriods.find((p) => p.is_current) || academicPeriods[0];
 
     // Create Folder Modal State
     const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -229,40 +389,63 @@ export default function ComplianceManagementIndex({
         description: string;
         category: string;
         document_type: string;
+        academic_period_id: string;
         academic_year: string;
         semester: string;
+        exam_period: string;
+        submission_scope: string;
         due_date: string;
         open_date: string;
         grace_period_days: number;
         required_file_types: string;
+        max_file_size_mb: number;
         allow_multiple_files: boolean;
+        requires_approval: boolean;
+        submission_instructions: string;
+        template_file: File | null;
+        qms_document_id: string;
+        reviewer_id: string;
+        approver_id: string;
         naming_convention: string;
         late_policy: string;
         status: string;
         program_id: string;
         applicable_programs: number[];
+        target_faculty_ids: number[];
     }>({
         title: '',
         description: '',
         category: 'Teaching and Learning Requirements',
         document_type: 'TOS/TQ',
-        academic_year: 'AY 2026–2027',
-        semester: '1st Semester',
+        academic_period_id: defaultPeriod ? String(defaultPeriod.id) : '',
+        academic_year: defaultPeriod?.academic_year || 'AY 2026–2027',
+        semester: defaultPeriod?.semester || '1st Semester',
+        exam_period: 'Whole Semester',
+        submission_scope: 'per_faculty',
         due_date: '2026-08-30T23:59',
         open_date: '2026-08-01T08:00',
         grace_period_days: 0,
         required_file_types: 'pdf,docx',
+        max_file_size_mb: 25,
         allow_multiple_files: false,
+        requires_approval: true,
+        submission_instructions: '',
+        template_file: null,
+        qms_document_id: '',
+        reviewer_id: '',
+        approver_id: '',
         naming_convention: '',
         late_policy: 'allowed_with_flag',
         status: 'Open',
         program_id: 'all',
         applicable_programs: [],
+        target_faculty_ids: [],
     });
 
     // Edit Folder Modal State
     const [editingFolder, setEditingFolder] = useState<FolderCard | null>(null);
     const [deletingFolder, setDeletingFolder] = useState<FolderCard | null>(null);
+    const [exportingFolder, setExportingFolder] = useState<FolderCard | null>(null);
     const [isDeleting, setIsDeleting] = useState(false);
     const {
         data: editData,
@@ -276,31 +459,51 @@ export default function ComplianceManagementIndex({
         description: string;
         category: string;
         document_type: string;
+        academic_period_id: string;
         academic_year: string;
         semester: string;
+        exam_period: string;
+        submission_scope: string;
         due_date: string;
         open_date: string;
         grace_period_days: number;
         required_file_types: string;
+        max_file_size_mb: number;
+        requires_approval: boolean;
+        submission_instructions: string;
+        qms_document_id: string;
+        reviewer_id: string;
+        approver_id: string;
         naming_convention: string;
         status: string;
         program_id: string;
         applicable_programs: number[];
+        target_faculty_ids: number[];
     }>({
         title: '',
         description: '',
         category: 'Teaching and Learning Requirements',
         document_type: '',
+        academic_period_id: '',
         academic_year: 'AY 2026–2027',
         semester: '1st Semester',
+        exam_period: 'Whole Semester',
+        submission_scope: 'per_faculty',
         due_date: '',
         open_date: '',
         grace_period_days: 0,
         required_file_types: 'pdf,docx',
+        max_file_size_mb: 25,
+        requires_approval: true,
+        submission_instructions: '',
+        qms_document_id: '',
+        reviewer_id: '',
+        approver_id: '',
         naming_convention: '',
         status: 'Open',
         program_id: 'all',
         applicable_programs: [],
+        target_faculty_ids: [],
     });
 
     const openEditModal = (folder: FolderCard, e?: React.MouseEvent) => {
@@ -315,16 +518,26 @@ export default function ComplianceManagementIndex({
             description: folder.description || '',
             category: folder.category || 'Teaching and Learning Requirements',
             document_type: folder.document_type || '',
+            academic_period_id: folder.academic_period_id ? String(folder.academic_period_id) : '',
             academic_year: folder.academic_year || 'AY 2026–2027',
             semester: folder.semester || '1st Semester',
+            exam_period: folder.exam_period || 'Whole Semester',
+            submission_scope: folder.submission_scope || 'per_faculty',
             due_date: folder.due_date_raw ? folder.due_date_raw.substring(0, 16) : '',
             open_date: folder.open_date ? folder.open_date.substring(0, 16) : '',
             grace_period_days: folder.grace_period_days || 0,
             required_file_types: folder.required_file_types || 'pdf,docx',
+            max_file_size_mb: folder.max_file_size_mb || 25,
+            requires_approval: folder.requires_approval ?? true,
+            submission_instructions: folder.submission_instructions || '',
+            qms_document_id: folder.qms_document_id ? String(folder.qms_document_id) : '',
+            reviewer_id: folder.reviewer_id ? String(folder.reviewer_id) : '',
+            approver_id: folder.approver_id ? String(folder.approver_id) : '',
             naming_convention: folder.naming_convention || '',
             status: folder.status || 'Open',
             program_id: folder.program_id ? String(folder.program_id) : 'all',
             applicable_programs: initialPrograms,
+            target_faculty_ids: folder.target_faculty_ids || [],
         });
     };
 
@@ -358,6 +571,7 @@ export default function ComplianceManagementIndex({
     const handleCreateSubmit = (e: React.FormEvent) => {
         e.preventDefault();
         post('/compliance/requirements', {
+            forceFormData: true,
             onSuccess: () => {
                 setIsCreateOpen(false);
                 reset();
@@ -373,9 +587,27 @@ export default function ComplianceManagementIndex({
             (row) =>
                 row.faculty_name.toLowerCase().includes(q) ||
                 row.program_code.toLowerCase().includes(q) ||
-                row.faculty_email.toLowerCase().includes(q)
+                row.faculty_email.toLowerCase().includes(q) ||
+                (row.academic_rank || '').toLowerCase().includes(q) ||
+                (row.obligations || []).some(
+                    (o) =>
+                        (o.course_code || '').toLowerCase().includes(q) ||
+                        (o.course_title || '').toLowerCase().includes(q)
+                )
         );
     }, [matrix?.rows, matrixSearch]);
+
+    const filteredCourseRows = useMemo(() => {
+        if (!matrixSearch.trim()) return courseViewRows;
+        const q = matrixSearch.toLowerCase();
+        return courseViewRows.filter(
+            (row) =>
+                row.course_code.toLowerCase().includes(q) ||
+                row.course_title.toLowerCase().includes(q) ||
+                row.faculty_name.toLowerCase().includes(q) ||
+                row.program_code.toLowerCase().includes(q)
+        );
+    }, [courseViewRows, matrixSearch]);
 
     // Filter folder cards for Requirements tab
     const filteredFolders = useMemo(() => {
@@ -401,6 +633,9 @@ export default function ComplianceManagementIndex({
                 program: selectedProgram,
                 faculty: selectedFaculty,
                 category: selectedCategory,
+                exam_period: selectedExamPeriod,
+                scope: selectedScope,
+                course: selectedCourse,
             },
             { preserveState: true }
         );
@@ -493,29 +728,66 @@ export default function ComplianceManagementIndex({
                     <div className="flex flex-col gap-6">
                         {/* Top Filters Row */}
                         <div className="bg-white dark:bg-zinc-900 p-3.5 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 shadow-xs flex flex-wrap items-center gap-3">
-                            <div className="flex flex-col min-w-[200px] flex-1">
+                            <div className="flex flex-col min-w-[175px] flex-1">
                                 <label className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
                                     Academic Period
                                 </label>
                                 <select
                                     value={academicPeriod}
                                     onChange={(e) => setAcademicPeriod(e.target.value)}
-                                    className="bg-zinc-50 dark:bg-zinc-800/70 border border-zinc-200 dark:border-zinc-700/80 rounded-xl px-3 py-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+                                    className="bg-zinc-50 dark:bg-zinc-800/70 border border-zinc-200 dark:border-zinc-700/80 rounded-xl px-3 py-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-[#0B3A67]/20"
                                 >
-                                    <option value="AY 2026–2027 • 1st Semester">AY 2026–2027 • 1st Semester</option>
-                                    <option value="AY 2026–2027 • 2nd Semester">AY 2026–2027 • 2nd Semester</option>
-                                    <option value="AY 2025–2026 • 2nd Semester">AY 2025–2026 • 2nd Semester</option>
+                                    <option value="all">All Academic Periods</option>
+                                    {academicPeriods.map((ap) => (
+                                        <option key={ap.id} value={String(ap.id)}>
+                                            {ap.academic_year} · {ap.semester}
+                                        </option>
+                                    ))}
                                 </select>
                             </div>
 
-                            <div className="flex flex-col min-w-[150px] flex-1">
+                            <div className="flex flex-col min-w-[130px] flex-1">
+                                <label className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                                    Exam Period
+                                </label>
+                                <select
+                                    value={selectedExamPeriod}
+                                    onChange={(e) => setSelectedExamPeriod(e.target.value)}
+                                    className="bg-zinc-50 dark:bg-zinc-800/70 border border-zinc-200 dark:border-zinc-700/80 rounded-xl px-3 py-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-[#0B3A67]/20"
+                                >
+                                    <option value="all">All Periods</option>
+                                    <option value="Prelim">Prelim</option>
+                                    <option value="Midterm">Midterm</option>
+                                    <option value="Final">Final</option>
+                                    <option value="Whole Semester">Whole Semester</option>
+                                </select>
+                            </div>
+
+                            <div className="flex flex-col min-w-[140px] flex-1">
+                                <label className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                                    Submission Scope
+                                </label>
+                                <select
+                                    value={selectedScope}
+                                    onChange={(e) => setSelectedScope(e.target.value)}
+                                    className="bg-zinc-50 dark:bg-zinc-800/70 border border-zinc-200 dark:border-zinc-700/80 rounded-xl px-3 py-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-[#0B3A67]/20"
+                                >
+                                    <option value="all">All Scopes</option>
+                                    <option value="per_faculty">Per Faculty</option>
+                                    <option value="per_course">Per Distinct Course</option>
+                                    <option value="per_section">Per Course Section</option>
+                                    <option value="custom">Custom Assigned</option>
+                                </select>
+                            </div>
+
+                            <div className="flex flex-col min-w-[135px] flex-1">
                                 <label className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
                                     Program
                                 </label>
                                 <select
                                     value={selectedProgram}
                                     onChange={(e) => setSelectedProgram(e.target.value)}
-                                    className="bg-zinc-50 dark:bg-zinc-800/70 border border-zinc-200 dark:border-zinc-700/80 rounded-xl px-3 py-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+                                    className="bg-zinc-50 dark:bg-zinc-800/70 border border-zinc-200 dark:border-zinc-700/80 rounded-xl px-3 py-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-[#0B3A67]/20"
                                 >
                                     <option value="all">All Programs</option>
                                     {programs.map((p) => (
@@ -526,14 +798,14 @@ export default function ComplianceManagementIndex({
                                 </select>
                             </div>
 
-                            <div className="flex flex-col min-w-[150px] flex-1">
+                            <div className="flex flex-col min-w-[145px] flex-1">
                                 <label className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
                                     Faculty
                                 </label>
                                 <select
                                     value={selectedFaculty}
                                     onChange={(e) => setSelectedFaculty(e.target.value)}
-                                    className="bg-zinc-50 dark:bg-zinc-800/70 border border-zinc-200 dark:border-zinc-700/80 rounded-xl px-3 py-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+                                    className="bg-zinc-50 dark:bg-zinc-800/70 border border-zinc-200 dark:border-zinc-700/80 rounded-xl px-3 py-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-[#0B3A67]/20"
                                 >
                                     <option value="all">All Faculty</option>
                                     {faculties.map((f) => (
@@ -544,33 +816,22 @@ export default function ComplianceManagementIndex({
                                 </select>
                             </div>
 
-                            <div className="flex flex-col min-w-[160px] flex-1">
+                            <div className="flex flex-col min-w-[140px] flex-1">
                                 <label className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                                    Requirement Category
+                                    Course
                                 </label>
                                 <select
-                                    value={selectedCategory}
-                                    onChange={(e) => setSelectedCategory(e.target.value)}
-                                    className="bg-zinc-50 dark:bg-zinc-800/70 border border-zinc-200 dark:border-zinc-700/80 rounded-xl px-3 py-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+                                    value={selectedCourse}
+                                    onChange={(e) => setSelectedCourse(e.target.value)}
+                                    className="bg-zinc-50 dark:bg-zinc-800/70 border border-zinc-200 dark:border-zinc-700/80 rounded-xl px-3 py-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-[#0B3A67]/20"
                                 >
-                                    <option value="all">All Categories</option>
-                                    <option value="Teaching and Learning Requirements">Teaching and Learning</option>
-                                    <option value="Workload and Assignments">Workload and Assignments</option>
-                                    <option value="Course Documents">Course Documents</option>
-                                    <option value="Grading and Assessment">Grading and Assessment</option>
-                                    <option value="Performance Evaluation">Performance Evaluation</option>
-                                    <option value="Research and Extension">Research and Extension</option>
+                                    <option value="all">All Courses</option>
+                                    {courses.map((c) => (
+                                        <option key={c.id} value={c.code}>
+                                            {c.code} - {c.title}
+                                        </option>
+                                    ))}
                                 </select>
-                            </div>
-
-                            <div className="flex flex-col min-w-[200px] flex-1">
-                                <label className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                                    Date Range
-                                </label>
-                                <div className="flex items-center gap-2 bg-zinc-50 dark:bg-zinc-800/70 border border-zinc-200 dark:border-zinc-700/80 rounded-xl px-3 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-300">
-                                    <Calendar className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                                    <span>{dateRange}</span>
-                                </div>
                             </div>
 
                             <div className="flex items-end self-end">
@@ -754,7 +1015,7 @@ export default function ComplianceManagementIndex({
                                         <CalendarDays className="w-4 h-4" />
                                     </div>
                                     <span className="text-2xl font-black text-zinc-900 dark:text-zinc-50">
-                                        {kpiCards?.avg_days_late ?? 2.3}{' '}
+                                        {Math.round(kpiCards?.avg_days_late ?? 0)}{' '}
                                         <span className="text-xs font-medium text-zinc-500">days</span>
                                     </span>
                                 </div>
@@ -787,152 +1048,411 @@ export default function ComplianceManagementIndex({
                                             </h2>
                                         </div>
 
-                                        <div className="flex items-center gap-2.5">
-                                            {/* Matrix / List toggle pills */}
+                                        <div className="flex flex-wrap items-center gap-2.5">
+                                            {/* Interchangeable By Faculty / By Course / By Requirement toggle pills */}
                                             <div className="flex items-center bg-zinc-100 dark:bg-zinc-800 p-0.5 rounded-xl border border-zinc-200/80 dark:border-zinc-700/80 text-xs font-bold">
-                                                <span className="text-[11px] text-zinc-400 px-2">View:</span>
                                                 <button
-                                                    onClick={() => setMatrixView('matrix')}
+                                                    type="button"
+                                                    onClick={() => setMatrixView('faculty')}
                                                     className={cn(
-                                                        'px-3 py-1 rounded-lg transition-all',
-                                                        matrixView === 'matrix'
+                                                        'px-3 py-1 rounded-lg transition-all cursor-pointer',
+                                                        matrixView === 'faculty'
                                                             ? 'bg-gradient-to-r from-[#0B3A67] to-[#7B1113] text-white shadow-xs'
                                                             : 'text-zinc-600 dark:text-zinc-400'
                                                     )}
                                                 >
-                                                    Matrix
+                                                    By Faculty
                                                 </button>
                                                 <button
-                                                    onClick={() => setMatrixView('list')}
+                                                    type="button"
+                                                    onClick={() => setMatrixView('course')}
                                                     className={cn(
-                                                        'px-3 py-1 rounded-lg transition-all',
-                                                        matrixView === 'list'
+                                                        'px-3 py-1 rounded-lg transition-all cursor-pointer',
+                                                        matrixView === 'course'
                                                             ? 'bg-gradient-to-r from-[#0B3A67] to-[#7B1113] text-white shadow-xs'
                                                             : 'text-zinc-600 dark:text-zinc-400'
                                                     )}
                                                 >
-                                                    List
+                                                    By Course ({courseViewRows.length})
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setMainTab('requirements')}
+                                                    className="px-3 py-1 rounded-lg transition-all text-zinc-600 dark:text-zinc-400 hover:text-[#0B3A67] cursor-pointer"
+                                                >
+                                                    By Requirement
                                                 </button>
                                             </div>
 
                                             {/* Search input */}
-                                            <div className="relative w-44">
+                                            <div className="relative w-48">
                                                 <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
                                                 <input
                                                     type="text"
-                                                    placeholder="Search faculty..."
+                                                    placeholder="Search faculty or course..."
                                                     value={matrixSearch}
                                                     onChange={(e) => setMatrixSearch(e.target.value)}
-                                                    className="w-full bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700/80 rounded-xl pl-8 pr-3 py-1.5 text-xs font-medium text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+                                                    className="w-full bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700/80 rounded-xl pl-8 pr-3 py-1.5 text-xs font-medium text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-[#0B3A67]/20"
                                                 />
                                             </div>
                                         </div>
                                     </div>
 
-                                    {/* Matrix Table */}
+                                    {matrixView === 'faculty' ? (
+                                    /* BY FACULTY: Enhanced Matrix with Obligation Counters & Expandable Course-Level Rows */
                                     <div className="overflow-x-auto border border-zinc-200/70 dark:border-zinc-800 rounded-xl">
                                         <table className="w-full text-left text-xs border-collapse">
                                             <thead>
                                                 <tr className="bg-zinc-50 dark:bg-zinc-800/60 border-b border-zinc-200/70 dark:border-zinc-800 text-[11px] font-bold text-zinc-500 uppercase tracking-wider">
-                                                    <th className="py-3 px-3 w-8 text-center">#</th>
-                                                    <th className="py-3 px-3 min-w-[170px]">Faculty Name</th>
-                                                    <th className="py-3 px-3 w-16">Program</th>
+                                                    <th className="py-3 px-2 w-8 text-center"></th>
+                                                    <th className="py-3 px-3 min-w-[210px]">Faculty & Rank</th>
+                                                    <th className="py-3 px-2.5 w-16">Program</th>
+                                                    <th className="py-3 px-2.5 text-center min-w-[130px] border-l border-zinc-200/50 dark:border-zinc-800">Obligations</th>
                                                     {(matrix?.columns || []).map((col) => (
                                                         <th
                                                             key={col.id}
-                                                            className="py-3 px-3 text-center min-w-[125px] border-l border-zinc-200/50 dark:border-zinc-800"
+                                                            className="py-3 px-3 text-center min-w-[130px] border-l border-zinc-200/50 dark:border-zinc-800"
                                                         >
-                                                            <Link
-                                                                href={`/compliance/requirements/${col.id}`}
-                                                                className="hover:underline flex flex-col items-center group"
-                                                            >
-                                                                <span className="font-black text-zinc-800 dark:text-zinc-200 group-hover:text-amber-600 transition-colors">
-                                                                    {col.title}
-                                                                </span>
-                                                                <span className="text-[10px] font-semibold text-zinc-400 group-hover:text-amber-500">
-                                                                    {col.due_date}
-                                                                </span>
-                                                            </Link>
+                                                            <div className="flex flex-col items-center gap-1">
+                                                                <Link
+                                                                    href={`/compliance/requirements/${col.id}`}
+                                                                    className="hover:underline flex flex-col items-center group"
+                                                                >
+                                                                    <span className="font-black text-zinc-800 dark:text-zinc-200 group-hover:text-[#7B1113] transition-colors">
+                                                                        {col.title}
+                                                                    </span>
+                                                                    <span className="text-[10px] font-semibold text-zinc-400">
+                                                                        {col.due_date}{col.exam_period ? ` · ${col.exam_period}` : ''}
+                                                                    </span>
+                                                                    {col.submission_scope && col.submission_scope !== 'per_faculty' && (
+                                                                        <span className="mt-0.5 px-1.5 py-0.2 rounded bg-[#0B3A67]/10 text-[#0B3A67] text-[9px] font-bold normal-case">
+                                                                            {col.scope_label}
+                                                                        </span>
+                                                                    )}
+                                                                </Link>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        setExportingFolder({
+                                                                            id: col.id,
+                                                                            title: col.title,
+                                                                        } as FolderCard);
+                                                                    }}
+                                                                    title="Download formal PDF / DOCX submission log"
+                                                                    className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50/80 px-1.5 py-0.5 text-[9px] font-bold normal-case tracking-normal text-[#0B3A67] hover:bg-blue-100 transition-colors"
+                                                                >
+                                                                    <Download className="w-2.5 h-2.5" />
+                                                                    PDF / DOCX
+                                                                </button>
+                                                            </div>
                                                         </th>
                                                     ))}
                                                 </tr>
                                             </thead>
                                             <tbody className="divide-y divide-zinc-200/70 dark:divide-zinc-800 bg-white dark:bg-zinc-900">
-                                                {filteredMatrixRows.map((row) => (
-                                                    <tr
-                                                        key={row.faculty_id}
-                                                        className="hover:bg-zinc-50/80 dark:hover:bg-zinc-800/40 transition-colors"
-                                                    >
-                                                        <td className="py-3 px-3 text-center font-bold text-zinc-400">
-                                                            {row.index}
-                                                        </td>
-                                                        <td className="py-3 px-3 font-semibold text-zinc-900 dark:text-zinc-100">
-                                                            <div className="flex items-center gap-2">
-                                                                <div className="w-7 h-7 rounded-full bg-amber-100 dark:bg-amber-900/60 text-amber-700 dark:text-amber-300 font-bold text-[10px] flex items-center justify-center shrink-0">
-                                                                    {row.faculty_name
-                                                                        .split(' ')
-                                                                        .map((n) => n[0])
-                                                                        .slice(0, 2)
-                                                                        .join('')}
-                                                                </div>
-                                                                <span className="font-bold text-xs">{row.faculty_name}</span>
-                                                            </div>
-                                                        </td>
-                                                        <td className="py-3 px-3 font-bold text-zinc-600 dark:text-zinc-400 text-xs">
-                                                            {row.program_code}
-                                                        </td>
+                                                {filteredMatrixRows.map((row) => {
+                                                    const isExpanded = expandedFacultyIds.includes(row.faculty_id);
+                                                    const obligations = row.obligations || [];
+                                                    const colSpanTotal = 4 + (matrix?.columns?.length || 0);
 
-                                                        {(matrix?.columns || []).map((col) => {
-                                                            const cell = row.cells[col.id] || {
-                                                                status: 'Pending',
-                                                                label: 'Pending',
-                                                                color: 'gray',
-                                                            };
-
-                                                            // Determine styling badge
-                                                            let badgeClass =
-                                                                'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 border border-zinc-200 dark:border-zinc-700';
-
-                                                            if (cell.color === 'green') {
-                                                                badgeClass =
-                                                                    'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800';
-                                                            } else if (cell.color === 'amber') {
-                                                                badgeClass =
-                                                                    'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800';
-                                                            } else if (cell.color === 'red') {
-                                                                badgeClass =
-                                                                    'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200/80 dark:border-rose-800';
-                                                            } else if (cell.color === 'muted') {
-                                                                badgeClass =
-                                                                    'bg-zinc-100/70 dark:bg-zinc-800/50 text-zinc-400 border border-transparent';
-                                                            }
-
-                                                            return (
-                                                                <td
-                                                                    key={col.id}
-                                                                    className="py-2 px-2 text-center border-l border-zinc-200/50 dark:border-zinc-800 cursor-pointer hover:bg-amber-50/30 dark:hover:bg-amber-950/20 transition-colors"
-                                                                    onClick={() =>
-                                                                        router.visit(
-                                                                            `/compliance/requirements/${col.id}`
-                                                                        )
-                                                                    }
-                                                                >
-                                                                    <span
-                                                                        className={cn(
-                                                                            'inline-flex items-center justify-center px-2 py-1 rounded-md text-[10px] font-bold transition-all shadow-2xs whitespace-nowrap',
-                                                                            badgeClass
-                                                                        )}
+                                                    return (
+                                                        <React.Fragment key={row.faculty_id}>
+                                                            <tr className="hover:bg-zinc-50/80 dark:hover:bg-zinc-800/40 transition-colors">
+                                                                <td className="py-3 px-2 text-center">
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => toggleExpandFaculty(row.faculty_id)}
+                                                                        title="Expand individual course obligations"
+                                                                        className="p-1 rounded-md hover:bg-zinc-200/60 dark:hover:bg-zinc-700 text-zinc-500 transition-colors cursor-pointer"
                                                                     >
-                                                                        {cell.label}
-                                                                    </span>
+                                                                        {isExpanded ? (
+                                                                            <ChevronDown className="w-3.5 h-3.5 text-[#0B3A67]" />
+                                                                        ) : (
+                                                                            <ChevronRight className="w-3.5 h-3.5" />
+                                                                        )}
+                                                                    </button>
                                                                 </td>
-                                                            );
-                                                        })}
-                                                    </tr>
-                                                ))}
+                                                                <td className="py-3 px-3 font-semibold text-zinc-900 dark:text-zinc-100">
+                                                                    <div className="flex items-center gap-2.5">
+                                                                        {row.avatar_url ? (
+                                                                            <img
+                                                                                src={row.avatar_url}
+                                                                                alt={row.faculty_name}
+                                                                                className="w-8 h-8 rounded-full object-cover shrink-0 ring-2 ring-[#0B3A67]/15 shadow-2xs"
+                                                                            />
+                                                                        ) : (
+                                                                            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#0B3A67] to-[#7B1113] text-white font-bold text-[10px] flex items-center justify-center shrink-0 shadow-2xs">
+                                                                                {row.faculty_name
+                                                                                    .split(' ')
+                                                                                    .filter(Boolean)
+                                                                                    .map((n) => n[0])
+                                                                                    .slice(0, 2)
+                                                                                    .join('')
+                                                                                    .toUpperCase()}
+                                                                            </div>
+                                                                        )}
+                                                                        <div className="min-w-0">
+                                                                            <div className="flex items-center gap-1.5">
+                                                                                <span className="font-bold text-xs truncate">{row.faculty_name}</span>
+                                                                                {row.is_fully_compliant && (
+                                                                                    <span title="Fully Compliant (All obligations approved)" className="inline-flex items-center text-emerald-600">
+                                                                                        <Award className="w-3.5 h-3.5" />
+                                                                                    </span>
+                                                                                )}
+                                                                            </div>
+                                                                            <span className="text-[10px] font-medium text-slate-400 block truncate max-w-[175px]">
+                                                                                {row.academic_rank || 'Faculty'} · {row.employment_status || 'Regular'}
+                                                                            </span>
+                                                                        </div>
+                                                                    </div>
+                                                                </td>
+                                                                <td className="py-3 px-2.5 font-bold text-zinc-600 dark:text-zinc-400 text-xs">
+                                                                    {row.program_code}
+                                                                </td>
+                                                                <td className="py-2.5 px-2.5 text-center border-l border-zinc-200/50 dark:border-zinc-800">
+                                                                    <div className="flex flex-col items-center gap-1">
+                                                                        <span className="text-[11px] font-black text-zinc-800 dark:text-zinc-100">
+                                                                            {row.submitted_count ?? 0}/{row.total_obligations ?? 0}
+                                                                            <span className="text-[10px] font-bold text-zinc-400 ml-1">({row.completion_rate ?? 0}%)</span>
+                                                                        </span>
+                                                                        <div className="flex items-center gap-1 text-[9px] font-bold">
+                                                                            <span className="px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                                                                {row.approved_count ?? 0} Appr
+                                                                            </span>
+                                                                            {(row.overdue_count ?? 0) > 0 && (
+                                                                                <span className="px-1.5 py-0.2 rounded bg-rose-50 text-rose-700 border border-rose-200">
+                                                                                    {row.overdue_count} Ovd
+                                                                                </span>
+                                                                            )}
+                                                                        </div>
+                                                                    </div>
+                                                                </td>
+
+                                                                {(matrix?.columns || []).map((col) => {
+                                                                    const cell = row.cells[col.id] || {
+                                                                        status: 'Pending',
+                                                                        label: 'Pending',
+                                                                        color: 'gray',
+                                                                    };
+
+                                                                    let badgeClass =
+                                                                        'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 border border-zinc-200 dark:border-zinc-700';
+
+                                                                    if (cell.color === 'green') {
+                                                                        badgeClass =
+                                                                            'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800';
+                                                                    } else if (cell.color === 'amber') {
+                                                                        badgeClass =
+                                                                            'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800';
+                                                                    } else if (cell.color === 'red') {
+                                                                        badgeClass =
+                                                                            'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200/80 dark:border-rose-800';
+                                                                    } else if (cell.color === 'muted') {
+                                                                        badgeClass =
+                                                                            'bg-zinc-100/70 dark:bg-zinc-800/50 text-zinc-400 border border-transparent';
+                                                                    }
+
+                                                                    return (
+                                                                        <td
+                                                                            key={col.id}
+                                                                            className="py-2 px-2 text-center border-l border-zinc-200/50 dark:border-zinc-800 cursor-pointer hover:bg-blue-50/30 dark:hover:bg-blue-950/20 transition-colors"
+                                                                            onClick={() =>
+                                                                                router.visit(`/compliance/requirements/${col.id}`)
+                                                                            }
+                                                                        >
+                                                                            <span
+                                                                                className={cn(
+                                                                                    'inline-flex items-center justify-center px-2 py-1 rounded-md text-[10px] font-bold transition-all shadow-2xs whitespace-nowrap',
+                                                                                    badgeClass
+                                                                                )}
+                                                                            >
+                                                                                {cell.label}
+                                                                            </span>
+                                                                        </td>
+                                                                    );
+                                                                })}
+                                                            </tr>
+
+                                                            {/* Expandable Course-Level Submission Breakdown Row */}
+                                                            {isExpanded && (
+                                                                <tr className="bg-slate-50/90 dark:bg-zinc-950/60">
+                                                                    <td colSpan={colSpanTotal} className="p-3.5 border-t border-zinc-200/70 dark:border-zinc-800">
+                                                                        <div className="flex items-center justify-between mb-2">
+                                                                            <span className="text-[11px] font-black text-[#0B3A67] dark:text-blue-300 uppercase tracking-wider flex items-center gap-1.5">
+                                                                                <Layers className="w-3.5 h-3.5" />
+                                                                                Individual Submission Obligations ({obligations.length})
+                                                                            </span>
+                                                                            <span className="text-[10px] font-semibold text-zinc-500">
+                                                                                Pending Review: {row.pending_review_count ?? 0} · Missing: {row.missing_count ?? 0} · Overdue: {row.overdue_count ?? 0}
+                                                                            </span>
+                                                                        </div>
+                                                                        {obligations.length === 0 ? (
+                                                                            <p className="text-xs text-zinc-400 italic py-2">No active submission obligations found for this faculty member.</p>
+                                                                        ) : (
+                                                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                                                                                {obligations.map((ob) => (
+                                                                                    <div
+                                                                                        key={ob.id}
+                                                                                        onClick={() => router.visit(`/compliance/requirements/${ob.requirement_id}`)}
+                                                                                        className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 hover:border-[#0B3A67]/40 cursor-pointer transition-all"
+                                                                                    >
+                                                                                        <div className="min-w-0">
+                                                                                            <div className="flex items-center gap-1.5 flex-wrap">
+                                                                                                <span className="text-[11px] font-black text-zinc-800 dark:text-zinc-100 truncate">
+                                                                                                    {ob.requirement_title}
+                                                                                                </span>
+                                                                                                {ob.course_code && (
+                                                                                                    <span className="px-1.5 py-0.5 rounded bg-[#0B3A67]/10 text-[#0B3A67] text-[10px] font-extrabold">
+                                                                                                        {ob.course_code}
+                                                                                                    </span>
+                                                                                                )}
+                                                                                                {ob.iso_document_code && (
+                                                                                                    <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[9px] font-bold">
+                                                                                                        {ob.iso_document_code}
+                                                                                                    </span>
+                                                                                                )}
+                                                                                            </div>
+                                                                                            <p className="text-[10px] text-zinc-500 truncate mt-0.5">
+                                                                                                {ob.course_title ? `${ob.course_title}` : 'Faculty-level requirement'}
+                                                                                                {ob.assigned_sections.length > 0 ? ` · Sections: ${ob.assigned_sections.join(', ')}` : ''}
+                                                                                            </p>
+                                                                                        </div>
+                                                                                        <div className="flex flex-col items-end shrink-0 gap-1">
+                                                                                            <span className={cn(
+                                                                                                'px-2 py-0.5 rounded-md text-[10px] font-bold',
+                                                                                                ob.workflow_status === 'approved' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                                                                                : ob.workflow_status === 'returned_for_revision' ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                                                                                : ob.workflow_status === 'submitted' || ob.workflow_status === 'under_review' ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                                                                                                : 'bg-zinc-100 text-zinc-600 border border-zinc-200'
+                                                                                            )}>
+                                                                                                {ob.workflow_label}
+                                                                                            </span>
+                                                                                            <div className="flex items-center gap-1">
+                                                                                                {ob.is_overdue && <span className="px-1 py-0.2 rounded bg-rose-100 text-rose-700 text-[9px] font-bold">Overdue</span>}
+                                                                                                {ob.is_late && <span className="px-1 py-0.2 rounded bg-amber-100 text-amber-700 text-[9px] font-bold">Late</span>}
+                                                                                                {ob.is_extended && <span className="px-1 py-0.2 rounded bg-indigo-100 text-indigo-700 text-[9px] font-bold">Extended</span>}
+                                                                                                {ob.is_exempted && <span className="px-1 py-0.2 rounded bg-zinc-200 text-zinc-600 text-[9px] font-bold">Exempted</span>}
+                                                                                                {ob.current_version > 0 && <span className="text-[9px] font-bold text-zinc-400">v{ob.current_version}</span>}
+                                                                                            </div>
+                                                                                        </div>
+                                                                                    </div>
+                                                                                ))}
+                                                                            </div>
+                                                                        )}
+                                                                    </td>
+                                                                </tr>
+                                                            )}
+                                                        </React.Fragment>
+                                                    );
+                                                })}
                                             </tbody>
                                         </table>
                                     </div>
+                                    ) : (
+                                    /* BY COURSE: Course-Level Compliance View */
+                                    <div className="overflow-x-auto border border-zinc-200/70 dark:border-zinc-800 rounded-xl">
+                                        <table className="w-full text-left text-xs border-collapse">
+                                            <thead>
+                                                <tr className="bg-zinc-50 dark:bg-zinc-800/60 border-b border-zinc-200/70 dark:border-zinc-800 text-[11px] font-bold text-zinc-500 uppercase tracking-wider">
+                                                    <th className="py-3 px-2 w-8"></th>
+                                                    <th className="py-3 px-3">Course</th>
+                                                    <th className="py-3 px-3">Assigned Faculty</th>
+                                                    <th className="py-3 px-3">Section(s)</th>
+                                                    <th className="py-3 px-3 text-center">Submitted</th>
+                                                    <th className="py-3 px-3 text-center">Approved</th>
+                                                    <th className="py-3 px-3 text-center">Overdue</th>
+                                                    <th className="py-3 px-3 text-center">Completion</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody className="divide-y divide-zinc-200/70 dark:divide-zinc-800 bg-white dark:bg-zinc-900">
+                                                {filteredCourseRows.length === 0 ? (
+                                                    <tr>
+                                                        <td colSpan={8} className="py-10 text-center text-xs text-zinc-400">
+                                                            No course-scoped submission obligations found yet. Create a requirement with &ldquo;Per Distinct Course&rdquo; or &ldquo;Per Course Section&rdquo; scope to populate this view automatically from published faculty loading.
+                                                        </td>
+                                                    </tr>
+                                                ) : (
+                                                    filteredCourseRows.map((crow) => {
+                                                        const key = `${crow.course_code}-${crow.faculty_id}`;
+                                                        const isExp = expandedCourseKeys.includes(key);
+                                                        return (
+                                                            <React.Fragment key={key}>
+                                                                <tr className="hover:bg-zinc-50/80 dark:hover:bg-zinc-800/40 transition-colors">
+                                                                    <td className="py-3 px-2 text-center">
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => toggleExpandCourse(key)}
+                                                                            className="p-1 rounded-md hover:bg-zinc-200/60 text-zinc-500 cursor-pointer"
+                                                                        >
+                                                                            {isExp ? <ChevronDown className="w-3.5 h-3.5 text-[#0B3A67]" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                                                                        </button>
+                                                                    </td>
+                                                                    <td className="py-3 px-3">
+                                                                        <span className="font-black text-[#0B3A67] dark:text-blue-300 block">{crow.course_code}</span>
+                                                                        <span className="text-[10px] text-zinc-500 truncate block max-w-[200px]">{crow.course_title}</span>
+                                                                    </td>
+                                                                    <td className="py-3 px-3">
+                                                                        <div className="flex items-center gap-2">
+                                                                            {crow.faculty_avatar ? (
+                                                                                <img src={crow.faculty_avatar} alt={crow.faculty_name} className="w-7 h-7 rounded-full object-cover ring-2 ring-[#0B3A67]/15" />
+                                                                            ) : (
+                                                                                <div className="w-7 h-7 rounded-full bg-gradient-to-br from-[#0B3A67] to-[#7B1113] text-white font-bold text-[10px] flex items-center justify-center">
+                                                                                    {crow.faculty_name.split(' ').filter(Boolean).map((n) => n[0]).slice(0, 2).join('').toUpperCase()}
+                                                                                </div>
+                                                                            )}
+                                                                            <div>
+                                                                                <span className="font-bold text-xs block">{crow.faculty_name}</span>
+                                                                                <span className="text-[10px] text-zinc-400">{crow.program_code}</span>
+                                                                            </div>
+                                                                        </div>
+                                                                    </td>
+                                                                    <td className="py-3 px-3">
+                                                                        <div className="flex flex-wrap gap-1">
+                                                                            {crow.assigned_sections.map((sec) => (
+                                                                                <span key={sec} className="px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-[10px] font-bold text-zinc-700 dark:text-zinc-300">
+                                                                                    {sec}
+                                                                                </span>
+                                                                            ))}
+                                                                        </div>
+                                                                    </td>
+                                                                    <td className="py-3 px-3 text-center font-bold">{crow.submitted_count}/{crow.total_obligations}</td>
+                                                                    <td className="py-3 px-3 text-center font-bold text-emerald-600">{crow.approved_count}</td>
+                                                                    <td className="py-3 px-3 text-center font-bold text-rose-600">{crow.overdue_count}</td>
+                                                                    <td className="py-3 px-3 text-center">
+                                                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-[#0B3A67]/10 text-[#0B3A67]">
+                                                                            {crow.completion_rate}%
+                                                                        </span>
+                                                                    </td>
+                                                                </tr>
+                                                                {isExp && (
+                                                                    <tr className="bg-slate-50/90 dark:bg-zinc-950/60">
+                                                                        <td colSpan={8} className="p-3">
+                                                                            <div className="flex flex-wrap gap-2">
+                                                                                {crow.obligations.map((ob) => (
+                                                                                    <button
+                                                                                        key={ob.id}
+                                                                                        type="button"
+                                                                                        onClick={() => router.visit(`/compliance/requirements/${ob.requirement_id}`)}
+                                                                                        className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 hover:border-[#0B3A67]/50 text-xs cursor-pointer"
+                                                                                    >
+                                                                                        <span className="font-bold text-zinc-800 dark:text-zinc-100">{ob.requirement_title}</span>
+                                                                                        {ob.exam_period && <span className="text-[10px] text-zinc-400">({ob.exam_period})</span>}
+                                                                                        <span className="px-1.5 py-0.5 rounded bg-blue-50 text-[#0B3A67] text-[10px] font-bold">{ob.workflow_label}</span>
+                                                                                    </button>
+                                                                                ))}
+                                                                            </div>
+                                                                        </td>
+                                                                    </tr>
+                                                                )}
+                                                            </React.Fragment>
+                                                        );
+                                                    })
+                                                )}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                    )}
                                 </div>
                             </div>
 
@@ -1303,19 +1823,21 @@ export default function ComplianceManagementIndex({
                                         <div
                                             key={folder.id}
                                             onClick={() => router.visit(`/compliance/requirements/${folder.id}`)}
-                                            className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 shadow-xs hover:shadow-md transition-all p-5 flex flex-col justify-between cursor-pointer group"
+                                            className="relative overflow-hidden bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200/80 dark:border-zinc-800 shadow-xs hover:shadow-md hover:border-[#0B3A67]/30 transition-all flex flex-col justify-between cursor-pointer group"
                                         >
+                                            <div className="h-1 w-full bg-gradient-to-r from-[#0B3A67] via-[#4A2040] to-[#7B1113]" />
+                                            <div className="p-5 flex-1 flex flex-col justify-between">
                                             <div>
                                                 <div className="flex items-start justify-between gap-3 mb-3">
                                                     <div className="flex items-center gap-3">
-                                                        <div className="w-10 h-10 rounded-xl bg-amber-100 dark:bg-amber-950/60 text-amber-600 flex items-center justify-center shrink-0">
-                                                            <Folder className="w-5 h-5 fill-amber-500 text-amber-600" />
+                                                        <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#0B3A67]/12 to-[#7B1113]/15 dark:from-[#0B3A67]/40 dark:to-[#7B1113]/40 border border-[#0B3A67]/15 text-[#0B3A67] dark:text-blue-300 flex items-center justify-center shrink-0">
+                                                            <Folder className="w-5 h-5 text-[#0B3A67] dark:text-blue-300" />
                                                         </div>
                                                         <div>
-                                                            <h3 className="text-base font-black text-zinc-900 dark:text-zinc-100 group-hover:text-amber-600 transition-colors">
+                                                            <h3 className="text-base font-black text-slate-900 dark:text-zinc-100 group-hover:text-[#0B3A67] dark:group-hover:text-blue-400 transition-colors">
                                                                 {folder.title}
                                                             </h3>
-                                                            <p className="text-[11px] font-semibold text-zinc-400">
+                                                            <p className="text-[11px] font-semibold text-slate-400">
                                                                 {folder.category}
                                                             </p>
                                                         </div>
@@ -1341,8 +1863,18 @@ export default function ComplianceManagementIndex({
                                                             </DropdownMenuTrigger>
                                                             <DropdownMenuContent
                                                                 align="end"
-                                                                className="w-40 bg-white dark:bg-zinc-900 rounded-xl p-1 shadow-lg border border-zinc-200 dark:border-zinc-800 text-xs"
+                                                                className="w-48 bg-white dark:bg-zinc-900 rounded-xl p-1 shadow-lg border border-zinc-200 dark:border-zinc-800 text-xs"
                                                             >
+                                                                <DropdownMenuItem
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        setExportingFolder(folder);
+                                                                    }}
+                                                                    className="flex items-center gap-2 py-1.5 px-2 font-semibold cursor-pointer rounded-lg text-[#0B3A67] dark:text-blue-300"
+                                                                >
+                                                                    <Download className="w-3.5 h-3.5 text-[#0B3A67] dark:text-blue-300" />
+                                                                    Export PDF / DOCX
+                                                                </DropdownMenuItem>
                                                                 <DropdownMenuItem
                                                                     onClick={(e) => openEditModal(folder, e)}
                                                                     className="flex items-center gap-2 py-1.5 px-2 font-semibold cursor-pointer rounded-lg text-zinc-700 dark:text-zinc-300"
@@ -1401,19 +1933,44 @@ export default function ComplianceManagementIndex({
                                                         {folder.compliance_rate}%
                                                     </span>
                                                 </div>
-                                                <div className="w-full bg-zinc-100 dark:bg-zinc-800 h-2 rounded-full overflow-hidden">
+                                                <div className="w-full bg-slate-100 dark:bg-zinc-800 h-2 rounded-full overflow-hidden">
                                                     <div
-                                                        className={cn(
-                                                            'h-full rounded-full transition-all duration-500',
-                                                            folder.compliance_rate >= 75
-                                                                ? 'bg-emerald-500'
-                                                                : folder.compliance_rate >= 60
-                                                                ? 'bg-amber-400'
-                                                                : 'bg-rose-500'
-                                                        )}
+                                                        className="h-full rounded-full bg-gradient-to-r from-[#0B3A67] to-[#7B1113] transition-all duration-500"
                                                         style={{ width: `${folder.compliance_rate}%` }}
                                                     />
                                                 </div>
+
+                                                {/* Visible Direct Export Bar (PDF / DOCX) */}
+                                                <div className="mt-3.5 pt-3 border-t border-slate-100 dark:border-zinc-800 flex items-center justify-between gap-2">
+                                                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                                        Printable Copy
+                                                    </span>
+                                                    <div className="flex items-center gap-1.5">
+                                                        <button
+                                                            type="button"
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                setExportingFolder(folder);
+                                                            }}
+                                                            className="inline-flex items-center gap-1 rounded-lg bg-[#0B3A67] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#092d50] transition-colors shadow-2xs"
+                                                        >
+                                                            <Download className="w-3 h-3" />
+                                                            PDF
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                setExportingFolder(folder);
+                                                            }}
+                                                            className="inline-flex items-center gap-1 rounded-lg bg-gradient-to-r from-[#0B3A67] to-[#7B1113] px-2.5 py-1 text-[11px] font-bold text-white hover:opacity-95 transition-opacity shadow-2xs"
+                                                        >
+                                                            <FileText className="w-3 h-3" />
+                                                            DOCX
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            </div>
                                             </div>
                                         </div>
                                     );
@@ -1488,7 +2045,20 @@ export default function ComplianceManagementIndex({
                                                         </span>
                                                     </td>
                                                     <td className="py-3.5 px-4 text-right">
-                                                        <div className="flex items-center justify-end gap-1">
+                                                        <div className="flex items-center justify-end gap-1.5">
+                                                            <Button
+                                                                type="button"
+                                                                variant="outline"
+                                                                size="sm"
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation();
+                                                                    setExportingFolder(folder);
+                                                                }}
+                                                                className="h-7 px-2 text-[11px] font-bold border-blue-200 bg-blue-50/70 text-[#0B3A67] hover:bg-[#0B3A67] hover:text-white"
+                                                            >
+                                                                <Download className="w-3 h-3 mr-1" />
+                                                                PDF / DOCX
+                                                            </Button>
                                                             <Button
                                                                 variant="ghost"
                                                                 size="sm"
@@ -1507,8 +2077,18 @@ export default function ComplianceManagementIndex({
                                                                 </DropdownMenuTrigger>
                                                                 <DropdownMenuContent
                                                                     align="end"
-                                                                    className="w-40 bg-white dark:bg-zinc-900 rounded-xl p-1 shadow-lg border border-zinc-200 dark:border-zinc-800 text-xs"
+                                                                    className="w-48 bg-white dark:bg-zinc-900 rounded-xl p-1 shadow-lg border border-zinc-200 dark:border-zinc-800 text-xs"
                                                                 >
+                                                                    <DropdownMenuItem
+                                                                        onClick={(e) => {
+                                                                            e.stopPropagation();
+                                                                            setExportingFolder(folder);
+                                                                        }}
+                                                                        className="flex items-center gap-2 py-1.5 px-2 font-semibold cursor-pointer rounded-lg text-[#0B3A67] dark:text-blue-300"
+                                                                    >
+                                                                        <Download className="w-3.5 h-3.5 text-[#0B3A67] dark:text-blue-300" />
+                                                                        Export PDF / DOCX
+                                                                    </DropdownMenuItem>
                                                                     <DropdownMenuItem
                                                                         onClick={(e) => openEditModal(folder, e)}
                                                                         className="flex items-center gap-2 py-1.5 px-2 font-semibold cursor-pointer rounded-lg text-zinc-700 dark:text-zinc-300"
@@ -1539,14 +2119,14 @@ export default function ComplianceManagementIndex({
 
                 {/* Create Requirement Folder Modal */}
                 <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
-                    <DialogContent className="max-w-2xl bg-white dark:bg-zinc-900 rounded-3xl p-6">
+                    <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto bg-white dark:bg-zinc-900 rounded-3xl p-6">
                         <DialogHeader>
                             <DialogTitle className="text-xl font-black text-zinc-900 dark:text-zinc-50 flex items-center gap-2">
-                                <FolderPlus className="w-5 h-5 text-amber-500" />
+                                <FolderPlus className="w-5 h-5 text-[#0B3A67]" />
                                 Create Requirement Folder
                             </DialogTitle>
                             <DialogDescription className="text-xs text-zinc-500">
-                                Configure compliance requirements, timeline, policies, and assign eligible faculty submitters.
+                                Configure submission scope (per faculty, per distinct course, per section, or custom), academic &amp; exam period, ISO document control, templates, and reviewers.
                             </DialogDescription>
                         </DialogHeader>
 
@@ -1554,10 +2134,10 @@ export default function ComplianceManagementIndex({
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 <div className="flex flex-col gap-1.5">
                                     <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                        Folder Name *
+                                        Requirement Title *
                                     </Label>
                                     <Input
-                                        placeholder="e.g. TOS/TQ, Syllabi, IPCR"
+                                        placeholder="e.g. Midterm TOS, Midterm TQ, Course Syllabus"
                                         value={data.title}
                                         onChange={(e) => setData('title', e.target.value)}
                                         required
@@ -1570,7 +2150,7 @@ export default function ComplianceManagementIndex({
                                         Document / Short Code *
                                     </Label>
                                     <Input
-                                        placeholder="e.g. TOS, SYLLABUS, IPCR"
+                                        placeholder="e.g. TOS, TQ, SYLLABUS, IPCR"
                                         value={data.document_type}
                                         onChange={(e) => setData('document_type', e.target.value)}
                                         required
@@ -1579,35 +2159,142 @@ export default function ComplianceManagementIndex({
                                 </div>
                             </div>
 
-                            <div className="flex flex-col gap-1.5">
-                                <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                    Category *
-                                </Label>
-                                <select
-                                    value={data.category}
-                                    onChange={(e) => setData('category', e.target.value)}
-                                    className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-medium focus:outline-none"
-                                >
-                                    <option value="Teaching and Learning Requirements">Teaching and Learning Requirements</option>
-                                    <option value="Workload and Assignments">Workload and Assignments</option>
-                                    <option value="Course Documents">Course Documents</option>
-                                    <option value="Grading and Assessment">Grading and Assessment</option>
-                                    <option value="Performance Evaluation">Performance Evaluation</option>
-                                    <option value="Research and Extension">Research and Extension</option>
-                                </select>
+                            {/* Submission Scope + Examination Period + Academic Period */}
+                            <div className="p-3.5 rounded-2xl border border-[#0B3A67]/20 bg-gradient-to-r from-[#0B3A67]/5 to-[#7B1113]/5 flex flex-col gap-3">
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                    <div className="flex flex-col gap-1.5">
+                                        <Label className="text-xs font-black text-[#0B3A67] dark:text-blue-300">
+                                            Submission Scope *
+                                        </Label>
+                                        <select
+                                            value={data.submission_scope}
+                                            onChange={(e) => setData('submission_scope', e.target.value)}
+                                            className="bg-white dark:bg-zinc-800 border border-[#0B3A67]/30 rounded-xl px-3 py-2 text-xs font-bold text-zinc-800 dark:text-zinc-100 focus:outline-none"
+                                        >
+                                            <option value="per_faculty">Per Faculty (1 submission)</option>
+                                            <option value="per_course">Per Distinct Course Handled</option>
+                                            <option value="per_section">Per Course Section</option>
+                                            <option value="custom">Custom Assigned</option>
+                                        </select>
+                                    </div>
+
+                                    <div className="flex flex-col gap-1.5">
+                                        <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                                            Academic Period
+                                        </Label>
+                                        <select
+                                            value={data.academic_period_id}
+                                            onChange={(e) => {
+                                                const pid = e.target.value;
+                                                const match = academicPeriods.find((p) => String(p.id) === pid);
+                                                setData((prev) => ({
+                                                    ...prev,
+                                                    academic_period_id: pid,
+                                                    academic_year: match?.academic_year || prev.academic_year,
+                                                    semester: match?.semester || prev.semester,
+                                                }));
+                                            }}
+                                            className="bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-semibold focus:outline-none"
+                                        >
+                                            {academicPeriods.map((ap) => (
+                                                <option key={ap.id} value={String(ap.id)}>
+                                                    {ap.academic_year} · {ap.semester}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+
+                                    <div className="flex flex-col gap-1.5">
+                                        <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                                            Examination Period
+                                        </Label>
+                                        <select
+                                            value={data.exam_period}
+                                            onChange={(e) => setData('exam_period', e.target.value)}
+                                            className="bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-semibold focus:outline-none"
+                                        >
+                                            <option value="Whole Semester">Whole Semester</option>
+                                            <option value="Prelim">Prelim</option>
+                                            <option value="Midterm">Midterm</option>
+                                            <option value="Final">Final</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <p className="text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
+                                    {data.submission_scope === 'per_course' &&
+                                        'Automatically pulls finalized/published faculty loading and generates 1 independent submission obligation per distinct course handled (multiple sections of the same course consolidate into 1 obligation).'}
+                                    {data.submission_scope === 'per_section' &&
+                                        'Generates 1 independent submission obligation per course-section offering from published faculty loading.'}
+                                    {data.submission_scope === 'custom' &&
+                                        'Generates submission obligations only for the explicitly selected target faculty below.'}
+                                    {data.submission_scope === 'per_faculty' &&
+                                        'Standard single-submission requirement: generates 1 obligation per eligible faculty member.'}
+                                </p>
                             </div>
 
-                            <div className="flex flex-col gap-1.5">
-                                <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                    Description
-                                </Label>
-                                <textarea
-                                    rows={2}
-                                    placeholder="Provide detailed submission instructions and guidelines..."
-                                    value={data.description}
-                                    onChange={(e) => setData('description', e.target.value)}
-                                    className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-amber-500/20"
-                                />
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div className="flex flex-col gap-1.5">
+                                    <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                                        Category *
+                                    </Label>
+                                    <select
+                                        value={data.category}
+                                        onChange={(e) => setData('category', e.target.value)}
+                                        className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-medium focus:outline-none"
+                                    >
+                                        <option value="Teaching and Learning Requirements">Teaching and Learning Requirements</option>
+                                        <option value="Workload and Assignments">Workload and Assignments</option>
+                                        <option value="Course Documents">Course Documents</option>
+                                        <option value="Grading and Assessment">Grading and Assessment</option>
+                                        <option value="Performance Evaluation">Performance Evaluation</option>
+                                        <option value="Research and Extension">Research and Extension</option>
+                                    </select>
+                                </div>
+
+                                <div className="flex flex-col gap-1.5">
+                                    <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                                        ISO / Controlled Document Link (Optional)
+                                    </Label>
+                                    <select
+                                        value={data.qms_document_id}
+                                        onChange={(e) => setData('qms_document_id', e.target.value)}
+                                        className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-medium focus:outline-none"
+                                    >
+                                        <option value="">None (No ISO control code)</option>
+                                        {qmsDocuments.map((doc) => (
+                                            <option key={doc.id} value={String(doc.id)}>
+                                                {doc.document_code} ({doc.revision_number}) — {doc.title}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div className="flex flex-col gap-1.5">
+                                    <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                                        Description
+                                    </Label>
+                                    <textarea
+                                        rows={2}
+                                        placeholder="Short requirement summary..."
+                                        value={data.description}
+                                        onChange={(e) => setData('description', e.target.value)}
+                                        className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-medium focus:outline-none"
+                                    />
+                                </div>
+                                <div className="flex flex-col gap-1.5">
+                                    <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                                        Submission Instructions
+                                    </Label>
+                                    <textarea
+                                        rows={2}
+                                        placeholder="Detailed faculty submission guidelines, formatting notes..."
+                                        value={data.submission_instructions}
+                                        onChange={(e) => setData('submission_instructions', e.target.value)}
+                                        className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-medium focus:outline-none"
+                                    />
+                                </div>
                             </div>
 
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1626,12 +2313,9 @@ export default function ComplianceManagementIndex({
                                                         setData((prev) => ({ ...prev, applicable_programs: [], program_id: 'all' }));
                                                     }
                                                 }}
-                                                className="rounded border-zinc-300 text-amber-600 focus:ring-amber-500 h-3.5 w-3.5"
+                                                className="rounded border-zinc-300 text-[#0B3A67] h-3.5 w-3.5"
                                             />
-                                            <label
-                                                htmlFor="create_prog_all"
-                                                className="text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer select-none"
-                                            >
+                                            <label htmlFor="create_prog_all" className="text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer select-none">
                                                 All College Programs
                                             </label>
                                         </div>
@@ -1643,8 +2327,8 @@ export default function ComplianceManagementIndex({
                                                         type="checkbox"
                                                         id={`create_prog_${p.id}`}
                                                         checked={isChecked}
-                                                        onChange={(e) => {
-                                                            let next = isChecked
+                                                        onChange={() => {
+                                                            const next = isChecked
                                                                 ? data.applicable_programs.filter((id) => id !== p.id)
                                                                 : [...data.applicable_programs, p.id];
                                                             setData((prev) => ({
@@ -1653,12 +2337,9 @@ export default function ComplianceManagementIndex({
                                                                 program_id: next.length === 1 ? String(next[0]) : 'all',
                                                             }));
                                                         }}
-                                                        className="rounded border-zinc-300 text-amber-600 focus:ring-amber-500 h-3.5 w-3.5"
+                                                        className="rounded border-zinc-300 text-[#0B3A67] h-3.5 w-3.5"
                                                     />
-                                                    <label
-                                                        htmlFor={`create_prog_${p.id}`}
-                                                        className="text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer select-none flex items-center justify-between w-full"
-                                                    >
+                                                    <label htmlFor={`create_prog_${p.id}`} className="text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer select-none flex items-center justify-between w-full">
                                                         <span className="font-bold">{p.code}</span>
                                                         <span className="text-[10px] text-zinc-400 truncate max-w-[150px]">{p.name}</span>
                                                     </label>
@@ -1666,22 +2347,80 @@ export default function ComplianceManagementIndex({
                                             );
                                         })}
                                     </div>
-                                    <p className="text-[10px] text-zinc-400">
-                                        Select one or more programs within your college to restrict requirement assignment.
-                                    </p>
                                 </div>
 
-                                <div className="flex flex-col gap-1.5">
-                                    <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                        Academic Period
-                                    </Label>
-                                    <Input
-                                        value={data.academic_year}
-                                        onChange={(e) => setData('academic_year', e.target.value)}
-                                        className="rounded-xl text-xs"
-                                    />
+                                <div className="flex flex-col gap-3">
+                                    <div className="flex flex-col gap-1.5">
+                                        <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                                            Designated Reviewer / Approver
+                                        </Label>
+                                        <select
+                                            value={data.approver_id}
+                                            onChange={(e) => setData((prev) => ({ ...prev, approver_id: e.target.value, reviewer_id: e.target.value }))}
+                                            className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-medium focus:outline-none"
+                                        >
+                                            <option value="">Default (Current Admin)</option>
+                                            {reviewers.map((rev) => (
+                                                <option key={rev.id} value={String(rev.id)}>
+                                                    {rev.name} ({rev.email})
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+
+                                    <div className="flex flex-col gap-1.5">
+                                        <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                                            Downloadable Template File (Optional)
+                                        </Label>
+                                        <input
+                                            type="file"
+                                            onChange={(e) => setData('template_file', e.target.files?.[0] ?? null)}
+                                            className="text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-[#0B3A67]/10 file:text-[#0B3A67] hover:file:bg-[#0B3A67]/20"
+                                        />
+                                    </div>
+
+                                    <label className="flex items-center gap-2 text-xs font-bold text-zinc-700 dark:text-zinc-300 cursor-pointer select-none">
+                                        <input
+                                            type="checkbox"
+                                            checked={data.requires_approval}
+                                            onChange={(e) => setData('requires_approval', e.target.checked)}
+                                            className="rounded border-zinc-300 text-[#0B3A67] h-4 w-4"
+                                        />
+                                        Require formal reviewer approval for full compliance
+                                    </label>
                                 </div>
                             </div>
+
+                            {data.submission_scope === 'custom' && (
+                                <div className="flex flex-col gap-1.5">
+                                    <Label className="text-xs font-bold text-[#7B1113]">
+                                        Select Target Faculty ({data.target_faculty_ids.length} selected)
+                                    </Label>
+                                    <div className="p-2.5 rounded-xl border border-[#7B1113]/25 bg-rose-50/30 dark:bg-zinc-800/60 grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-36 overflow-y-auto">
+                                        {faculties.map((f) => {
+                                            const checked = data.target_faculty_ids.includes(f.id);
+                                            return (
+                                                <label key={f.id} className="flex items-center gap-2 text-xs cursor-pointer">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={checked}
+                                                        onChange={() => {
+                                                            const next = checked
+                                                                ? data.target_faculty_ids.filter((id) => id !== f.id)
+                                                                : [...data.target_faculty_ids, f.id];
+                                                            setData('target_faculty_ids', next);
+                                                        }}
+                                                        className="rounded border-zinc-300 text-[#7B1113] h-3.5 w-3.5"
+                                                    />
+                                                    <span className="truncate font-medium">
+                                                        {f.last_name}, {f.first_name}
+                                                    </span>
+                                                </label>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                            )}
 
                             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                                 <div className="flex flex-col gap-1.5">
@@ -1717,16 +2456,16 @@ export default function ComplianceManagementIndex({
                                         type="number"
                                         min="0"
                                         value={data.grace_period_days}
-                                        onChange={(e) => setData('grace_period_days', parseInt(e.target.value, 10))}
+                                        onChange={(e) => setData('grace_period_days', parseInt(e.target.value || '0', 10))}
                                         className="rounded-xl text-xs"
                                     />
                                 </div>
                             </div>
 
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                                 <div className="flex flex-col gap-1.5">
                                     <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                        Required File Types
+                                        Accepted Formats
                                     </Label>
                                     <Input
                                         placeholder="pdf,docx,xlsx"
@@ -1738,7 +2477,21 @@ export default function ComplianceManagementIndex({
 
                                 <div className="flex flex-col gap-1.5">
                                     <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                        Naming Convention Template
+                                        Max File Size (MB)
+                                    </Label>
+                                    <Input
+                                        type="number"
+                                        min="1"
+                                        max="200"
+                                        value={data.max_file_size_mb}
+                                        onChange={(e) => setData('max_file_size_mb', parseInt(e.target.value || '25', 10))}
+                                        className="rounded-xl text-xs"
+                                    />
+                                </div>
+
+                                <div className="flex flex-col gap-1.5">
+                                    <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                                        Naming Convention
                                     </Label>
                                     <Input
                                         placeholder="e.g. TOS_[Course]_[LastName]"
@@ -1763,7 +2516,7 @@ export default function ComplianceManagementIndex({
                                     disabled={processing}
                                     className="bg-gradient-to-r from-[#0B3A67] to-[#7B1113] hover:opacity-95 text-white font-bold rounded-xl text-xs px-5 shadow-xs"
                                 >
-                                    {processing ? 'Creating...' : 'Create Folder & Notify'}
+                                    {processing ? 'Generating Obligations...' : 'Create Requirement & Notify'}
                                 </Button>
                             </DialogFooter>
                         </form>
@@ -1772,14 +2525,14 @@ export default function ComplianceManagementIndex({
 
                 {/* Edit Requirement Folder Modal */}
                 <Dialog open={!!editingFolder} onOpenChange={(open) => !open && setEditingFolder(null)}>
-                    <DialogContent className="max-w-2xl bg-white dark:bg-zinc-900 rounded-3xl p-6">
+                    <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto bg-white dark:bg-zinc-900 rounded-3xl p-6">
                         <DialogHeader>
                             <DialogTitle className="text-xl font-black text-zinc-900 dark:text-zinc-50 flex items-center gap-2">
-                                <Edit className="w-5 h-5 text-amber-500" />
+                                <Edit className="w-5 h-5 text-[#0B3A67]" />
                                 Edit Requirement Folder
                             </DialogTitle>
                             <DialogDescription className="text-xs text-zinc-500">
-                                Update folder information, deadline, scope, and compliance rules.
+                                Update requirement configuration, submission scope, ISO control link, and compliance policies.
                             </DialogDescription>
                         </DialogHeader>
 
@@ -1818,6 +2571,50 @@ export default function ComplianceManagementIndex({
                                 </div>
                             </div>
 
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                <div className="flex flex-col gap-1.5">
+                                    <Label className="text-xs font-bold text-[#0B3A67]">Submission Scope</Label>
+                                    <select
+                                        value={editData.submission_scope}
+                                        onChange={(e) => setEditData('submission_scope', e.target.value)}
+                                        className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-bold focus:outline-none"
+                                    >
+                                        <option value="per_faculty">Per Faculty</option>
+                                        <option value="per_course">Per Distinct Course Handled</option>
+                                        <option value="per_section">Per Course Section</option>
+                                        <option value="custom">Custom Assigned</option>
+                                    </select>
+                                </div>
+                                <div className="flex flex-col gap-1.5">
+                                    <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">Exam Period</Label>
+                                    <select
+                                        value={editData.exam_period}
+                                        onChange={(e) => setEditData('exam_period', e.target.value)}
+                                        className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-medium focus:outline-none"
+                                    >
+                                        <option value="Whole Semester">Whole Semester</option>
+                                        <option value="Prelim">Prelim</option>
+                                        <option value="Midterm">Midterm</option>
+                                        <option value="Final">Final</option>
+                                    </select>
+                                </div>
+                                <div className="flex flex-col gap-1.5">
+                                    <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">ISO Document Link</Label>
+                                    <select
+                                        value={editData.qms_document_id}
+                                        onChange={(e) => setEditData('qms_document_id', e.target.value)}
+                                        className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-medium focus:outline-none"
+                                    >
+                                        <option value="">None</option>
+                                        {qmsDocuments.map((doc) => (
+                                            <option key={doc.id} value={String(doc.id)}>
+                                                {doc.document_code} ({doc.revision_number})
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                            </div>
+
                             <div className="flex flex-col gap-1.5">
                                 <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
                                     Category *
@@ -1838,14 +2635,14 @@ export default function ComplianceManagementIndex({
 
                             <div className="flex flex-col gap-1.5">
                                 <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                    Description
+                                    Description &amp; Instructions
                                 </Label>
                                 <textarea
                                     rows={2}
                                     placeholder="Provide detailed submission instructions and guidelines..."
                                     value={editData.description}
                                     onChange={(e) => setEditData('description', e.target.value)}
-                                    className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+                                    className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-medium focus:outline-none"
                                 />
                             </div>
 
@@ -1865,12 +2662,9 @@ export default function ComplianceManagementIndex({
                                                         setEditData((prev) => ({ ...prev, applicable_programs: [], program_id: 'all' }));
                                                     }
                                                 }}
-                                                className="rounded border-zinc-300 text-amber-600 focus:ring-amber-500 h-3.5 w-3.5"
+                                                className="rounded border-zinc-300 text-[#0B3A67] h-3.5 w-3.5"
                                             />
-                                            <label
-                                                htmlFor="edit_prog_all"
-                                                className="text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer select-none"
-                                            >
+                                            <label htmlFor="edit_prog_all" className="text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer select-none">
                                                 All College Programs
                                             </label>
                                         </div>
@@ -1882,8 +2676,8 @@ export default function ComplianceManagementIndex({
                                                         type="checkbox"
                                                         id={`edit_prog_${p.id}`}
                                                         checked={isChecked}
-                                                        onChange={(e) => {
-                                                            let next = isChecked
+                                                        onChange={() => {
+                                                            const next = isChecked
                                                                 ? editData.applicable_programs.filter((id) => id !== p.id)
                                                                 : [...editData.applicable_programs, p.id];
                                                             setEditData((prev) => ({
@@ -1892,12 +2686,9 @@ export default function ComplianceManagementIndex({
                                                                 program_id: next.length === 1 ? String(next[0]) : 'all',
                                                             }));
                                                         }}
-                                                        className="rounded border-zinc-300 text-amber-600 focus:ring-amber-500 h-3.5 w-3.5"
+                                                        className="rounded border-zinc-300 text-[#0B3A67] h-3.5 w-3.5"
                                                     />
-                                                    <label
-                                                        htmlFor={`edit_prog_${p.id}`}
-                                                        className="text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer select-none flex items-center justify-between w-full"
-                                                    >
+                                                    <label htmlFor={`edit_prog_${p.id}`} className="text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer select-none flex items-center justify-between w-full">
                                                         <span className="font-bold">{p.code}</span>
                                                         <span className="text-[10px] text-zinc-400 truncate max-w-[150px]">{p.name}</span>
                                                     </label>
@@ -1905,25 +2696,34 @@ export default function ComplianceManagementIndex({
                                             );
                                         })}
                                     </div>
-                                    <p className="text-[10px] text-zinc-400">
-                                        Select one or more programs within your college to restrict requirement assignment.
-                                    </p>
                                 </div>
 
-                                <div className="flex flex-col gap-1.5">
-                                    <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                        Status
-                                    </Label>
-                                    <select
-                                        value={editData.status}
-                                        onChange={(e) => setEditData('status', e.target.value)}
-                                        className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-medium focus:outline-none"
-                                    >
-                                        <option value="Open">Open</option>
-                                        <option value="Draft">Draft</option>
-                                        <option value="Closed">Closed</option>
-                                        <option value="Archived">Archived</option>
-                                    </select>
+                                <div className="flex flex-col gap-3">
+                                    <div className="flex flex-col gap-1.5">
+                                        <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                                            Status
+                                        </Label>
+                                        <select
+                                            value={editData.status}
+                                            onChange={(e) => setEditData('status', e.target.value)}
+                                            className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-medium focus:outline-none"
+                                        >
+                                            <option value="Open">Open</option>
+                                            <option value="Draft">Draft</option>
+                                            <option value="Closed">Closed</option>
+                                            <option value="Archived">Archived</option>
+                                        </select>
+                                    </div>
+
+                                    <label className="flex items-center gap-2 text-xs font-bold text-zinc-700 dark:text-zinc-300 cursor-pointer select-none">
+                                        <input
+                                            type="checkbox"
+                                            checked={editData.requires_approval}
+                                            onChange={(e) => setEditData('requires_approval', e.target.checked)}
+                                            className="rounded border-zinc-300 text-[#0B3A67] h-4 w-4"
+                                        />
+                                        Require formal reviewer approval
+                                    </label>
                                 </div>
                             </div>
 
@@ -1961,13 +2761,13 @@ export default function ComplianceManagementIndex({
                                         type="number"
                                         min="0"
                                         value={editData.grace_period_days}
-                                        onChange={(e) => setEditData('grace_period_days', parseInt(e.target.value, 10))}
+                                        onChange={(e) => setEditData('grace_period_days', parseInt(e.target.value || '0', 10))}
                                         className="rounded-xl text-xs"
                                     />
                                 </div>
                             </div>
 
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                                 <div className="flex flex-col gap-1.5">
                                     <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
                                         Required File Types
@@ -1982,7 +2782,21 @@ export default function ComplianceManagementIndex({
 
                                 <div className="flex flex-col gap-1.5">
                                     <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                        Naming Convention Template
+                                        Max Size (MB)
+                                    </Label>
+                                    <Input
+                                        type="number"
+                                        min="1"
+                                        max="200"
+                                        value={editData.max_file_size_mb}
+                                        onChange={(e) => setEditData('max_file_size_mb', parseInt(e.target.value || '25', 10))}
+                                        className="rounded-xl text-xs"
+                                    />
+                                </div>
+
+                                <div className="flex flex-col gap-1.5">
+                                    <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                                        Naming Convention
                                     </Label>
                                     <Input
                                         placeholder="e.g. TOS_[Course]_[LastName]"
@@ -2007,7 +2821,7 @@ export default function ComplianceManagementIndex({
                                     disabled={editProcessing}
                                     className="bg-gradient-to-r from-[#0B3A67] to-[#7B1113] hover:opacity-95 text-white font-bold rounded-xl text-xs px-5 shadow-xs"
                                 >
-                                    {editProcessing ? 'Saving Changes...' : 'Save Changes'}
+                                    {editProcessing ? 'Saving & Syncing...' : 'Save Changes'}
                                 </Button>
                             </DialogFooter>
                         </form>
@@ -2024,6 +2838,14 @@ export default function ComplianceManagementIndex({
                     confirmLabel="Delete Requirement"
                     onConfirm={confirmDeleteRequirement}
                     isDeleting={isDeleting}
+                />
+
+                {/* Formal Printable PDF / DOCX Export Modal */}
+                <RequirementExportModal
+                    open={!!exportingFolder}
+                    onOpenChange={(open) => !open && setExportingFolder(null)}
+                    requirementId={exportingFolder?.id ?? null}
+                    requirementTitle={exportingFolder?.title}
                 />
             </div>
         </AppLayout>

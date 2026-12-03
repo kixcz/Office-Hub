@@ -75,7 +75,6 @@ import { createPortal } from 'react-dom';
 import TvLayout from '@/layouts/tv-layout';
 import { cn, localDateString, longTodayLabel } from '@/lib/utils';
 import { SpotlightSlideHero } from '@/components/spotlight-slide-hero';
-
 import { CustomContentSlideHero } from '@/components/custom-slide-hero';
 
 const FADE_MS = 500;
@@ -1768,85 +1767,44 @@ function SlideThree({ data, isDark = false }: any) {
 
 function SlideFour({ data, isDark = false }: any) {
     const programs = data?.top_programs || [];
-    const faculty = data?.top_faculty || [];
-    const topProgram = programs[0] || { code: 'BSIS', name: 'Bachelor of Science in Information Systems', on_time_rate: 91.7 };
-    const topProgramCode = topProgram.code || topProgram.name || 'BSIS';
-    const topProgramFullName = topProgram.name && topProgram.name !== topProgramCode
-        ? topProgram.name
-        : (topProgramCode === 'BSIS'
-            ? 'Bachelor of Science in Information Systems'
-            : topProgramCode === 'BSIT'
-                ? 'Bachelor of Science in Information Technology'
-                : topProgramCode);
+    const topProgram = programs[0] || null;
+    const recentOutputs = data?.recent_outputs || [];
+    const weeklyHighlights = data?.weekly_highlights || [];
 
-    const fallbackFaculty = [
-        { name: 'Rhea Mae Perito', program: 'BSIS', on_time_rate: 100, initials: 'RM' },
-        { name: 'Ivan Millan', program: 'BSIS', on_time_rate: 100, initials: 'IM' },
-        { name: 'Mardalyn Caniban', program: 'BSIS', on_time_rate: 100, initials: 'MC' },
-        { name: 'Domingo Origines', program: 'BSIT', on_time_rate: 75, initials: 'DO' },
-        { name: 'Jerry Oriente', program: 'BSIT', on_time_rate: 75, initials: 'JO' },
-    ];
-    const displayFaculty = faculty.length > 0
-        ? faculty.slice(0, 5).map((f: any) => ({
-            ...f,
-            initials: f.name.split(' ').map((n: string) => n[0]).slice(0, 2).join(''),
-        }))
-        : fallbackFaculty;
-
-    const fallbackCategories = [
+    const defaultEmptyCategories = [
         {
             id: 'on_time',
-            title: 'Top Performing Faculty',
-            subtitle: 'Highest on-time submission rate this semester',
-            metric: 'On-Time Submission Rate',
-            leaders: displayFaculty.map((f: any) => ({
-                ...f,
-                value: `${f.on_time_rate}%`,
-                progress: f.on_time_rate,
-                subtext: 'on time',
-            })),
+            title: 'On-Time Submission',
+            subtitle: 'Top faculty with highest on-time submission rate',
+            metric: 'On-Time Rate',
+            leaders: [],
         },
         {
             id: 'compliance',
-            title: 'Most Compliant Faculty',
-            subtitle: 'Highest overall requirement compliance rate',
+            title: 'Compliance Rate',
+            subtitle: 'Top faculty with highest overall requirement compliance',
             metric: 'Compliance Rate',
-            leaders: displayFaculty.map((f: any) => ({
-                ...f,
-                value: `${f.compliance_rate ?? f.on_time_rate}%`,
-                progress: f.compliance_rate ?? f.on_time_rate,
-                subtext: 'compliant',
-            })),
+            leaders: [],
         },
         {
             id: 'improvement',
-            title: 'Most Improved Faculty',
-            subtitle: 'Highest growth vs. previous semester',
+            title: 'Improvement Rate',
+            subtitle: 'Faculty with highest compliance growth across deadlines',
             metric: 'Improvement Rate',
-            leaders: displayFaculty.map((f: any, idx: number) => ({
-                ...f,
-                value: `+${Math.max(5, 20 - idx * 3)}%`,
-                progress: Math.max(25, 80 - idx * 12),
-                subtext: 'vs last sem',
-            })),
+            leaders: [],
         },
         {
             id: 'attendance',
-            title: 'Highest Classroom Attendance',
-            subtitle: 'Top faculty attendance from class monitoring sheet',
+            title: 'Classroom Attendance',
+            subtitle: 'Top faculty by verified classroom attendance records',
             metric: 'Attendance Rate',
-            leaders: displayFaculty.map((f: any, idx: number) => ({
-                ...f,
-                value: `${Math.max(12, 28 - idx * 3)} classes`,
-                progress: Math.max(70, 100 - idx * 6),
-                subtext: `${Math.max(80, 100 - idx * 5)}% present`,
-            })),
+            leaders: [],
         },
     ];
 
     const categories = (data?.recognition_categories && data.recognition_categories.length > 0)
         ? data.recognition_categories
-        : fallbackCategories;
+        : defaultEmptyCategories;
 
     const [selectedCategoryIndex, setSelectedCategoryIndex] = useState<number | null>(null);
     const [autoCategoryIndex, setAutoCategoryIndex] = useState(0);
@@ -1862,15 +1820,35 @@ function SlideFour({ data, isDark = false }: any) {
 
     const activeIndex = selectedCategoryIndex !== null ? selectedCategoryIndex : autoCategoryIndex;
     const activeCategory = categories[activeIndex] || categories[0];
-    const currentLeaders = activeCategory.leaders && activeCategory.leaders.length > 0
-        ? activeCategory.leaders
-        : displayFaculty;
+
+    const getInitials = (name?: string) => {
+        if (!name) return '—';
+        return name
+            .trim()
+            .split(/\s+/)
+            .map((n: string) => n[0])
+            .slice(0, 2)
+            .join('')
+            .toUpperCase();
+    };
+
+    const currentLeaders = (activeCategory.leaders || []).map((f: any) => ({
+        ...f,
+        initials: f.initials || getInitials(f.name),
+    }));
 
     // Podium arrangement: Rank 2 (left), Rank 1 (center, elevated), Rank 3 (right)
-    const rank1 = currentLeaders[0];
-    const rank2 = currentLeaders[1];
-    const rank3 = currentLeaders[2];
+    const rank1 = currentLeaders[0] || null;
+    const rank2 = currentLeaders[1] || null;
+    const rank3 = currentLeaders[2] || null;
     const runnersUp = currentLeaders.slice(3, 5);
+
+    const collegeOnTimeRate = Number(data?.kpis?.college_on_time_rate ?? 0);
+    const compliedSubmissions = Number(data?.kpis?.complied_submissions ?? 0);
+    const totalSubmissions = Number(data?.kpis?.total_submissions ?? 0);
+    const zeroOverdueFaculty = Number(data?.kpis?.zero_overdue_faculty ?? 0);
+    const totalFaculty = Number(data?.kpis?.total_faculty ?? 0);
+    const activeMetricHeader = (activeCategory.metric || 'SCORE').toUpperCase();
 
     return (
         <div className="flex h-full min-h-0 flex-1 flex-col gap-3.5">
@@ -1894,40 +1872,40 @@ function SlideFour({ data, isDark = false }: any) {
                     </div>
 
                     <div className="flex items-center justify-between mt-3 relative z-10">
-                        {/* Program Abbreviation & Full Name + Animated Trophy with Confetti */}
                         <div className="min-w-0 pr-3 flex items-center gap-3">
-                            {/* Animated Trophy with Confetti Particles */}
                             <div className="relative shrink-0 flex items-center justify-center w-12 h-12">
-                                {/* Floating Trophy */}
-                                <div className="animate-bounce duration-1000 flex items-center justify-center w-11 h-11 rounded-xl bg-gradient-to-br from-amber-400 to-amber-600 text-slate-950 shadow-lg shadow-amber-500/30">
+                                <div className={`flex items-center justify-center w-11 h-11 rounded-xl shadow-lg ${topProgram
+                                    ? 'animate-bounce duration-1000 bg-gradient-to-br from-amber-400 to-amber-600 text-slate-950 shadow-amber-500/30'
+                                    : 'bg-white/10 text-slate-400 border border-dashed border-white/20 shadow-none'
+                                    }`}>
                                     <Trophy size={22} className="drop-shadow-xs" />
                                 </div>
-
-                                {/* Floating Confetti Sparkles / Dots */}
-                                <span className="absolute -top-1 -left-1 w-2 h-2 rounded-full bg-rose-400 animate-ping opacity-75" />
-                                <span className="absolute -bottom-1 -right-1 w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                                <span className="absolute top-0 right-0 w-1.5 h-1.5 rounded-full bg-sky-300 animate-ping delay-200" />
-                                <span className="absolute -bottom-1.5 left-1 w-1.5 h-1.5 rounded-full bg-amber-300 animate-pulse delay-500" />
-                                <Sparkles size={11} className="absolute -top-2 right-1 text-amber-300 animate-pulse" />
+                                {topProgram && (
+                                    <>
+                                        <span className="absolute -top-1 -left-1 w-2 h-2 rounded-full bg-rose-400 animate-ping opacity-75" />
+                                        <span className="absolute -bottom-1 -right-1 w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                                        <span className="absolute top-0 right-0 w-1.5 h-1.5 rounded-full bg-sky-300 animate-ping delay-200" />
+                                        <Sparkles size={11} className="absolute -top-2 right-1 text-amber-300 animate-pulse" />
+                                    </>
+                                )}
                             </div>
 
                             <div className="min-w-0">
-                                <h2 className="text-3xl lg:text-4xl font-black tracking-tight text-white leading-none truncate">
-                                    {topProgramCode}
+                                <h2 className={`text-2xl lg:text-3xl font-black tracking-tight leading-none truncate ${topProgram ? 'text-white' : 'text-slate-400'}`}>
+                                    {topProgram ? topProgram.code : '—'}
                                 </h2>
-                                <p className="text-[11px] font-medium text-slate-300 truncate mt-1 max-w-[200px]" title={topProgramFullName}>
-                                    {topProgramFullName}
+                                <p className="text-[11px] font-medium text-slate-300 truncate mt-1 max-w-[200px]" title={topProgram?.name || 'Awaiting submissions'}>
+                                    {topProgram ? topProgram.name : 'Awaiting submissions'}
                                 </p>
                             </div>
                         </div>
 
                         <div className="h-9 w-px bg-white/15 shrink-0" />
 
-                        {/* Rate & mini chart */}
                         <div className="pl-3 flex items-center gap-2.5 shrink-0">
                             <div className="text-left">
-                                <p className="text-2xl lg:text-3xl font-black text-amber-400 tabular-nums leading-none">
-                                    {topProgram.on_time_rate}%
+                                <p className={`text-2xl lg:text-3xl font-black tabular-nums leading-none ${topProgram ? 'text-amber-400' : 'text-slate-500'}`}>
+                                    {topProgram ? `${topProgram.on_time_rate}%` : '0%'}
                                 </p>
                                 <p className="text-[10px] font-medium text-slate-300 mt-1 whitespace-nowrap">On-time rate</p>
                             </div>
@@ -1935,7 +1913,7 @@ function SlideFour({ data, isDark = false }: any) {
                                 <span className="w-1 h-2 rounded-full bg-slate-600" />
                                 <span className="w-1 h-2.5 rounded-full bg-slate-500" />
                                 <span className="w-1 h-3.5 rounded-full bg-slate-400" />
-                                <span className="w-1 h-5 rounded-full bg-amber-400" />
+                                <span className={`w-1 h-5 rounded-full ${topProgram ? 'bg-amber-400' : 'bg-slate-600'}`} />
                             </div>
                         </div>
                     </div>
@@ -1955,15 +1933,17 @@ function SlideFour({ data, isDark = false }: any) {
                         <div className="min-w-0">
                             <p className="text-xs font-semibold text-slate-600 dark:text-slate-400">College on-time rate</p>
                             <p className="text-3xl font-black text-slate-900 dark:text-white tabular-nums tracking-tight mt-0.5">
-                                {data?.kpis?.college_on_time_rate ?? 64.9}%
+                                {collegeOnTimeRate}%
                             </p>
-                            <p className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1 mt-0.5">
-                                <ArrowUpRight size={13} /> +12% vs. last semester
+                            <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-0.5">
+                                {totalSubmissions > 0
+                                    ? `${compliedSubmissions} of ${totalSubmissions} submitted`
+                                    : 'No submissions recorded yet'}
                             </p>
                         </div>
                     </div>
                     <div className="shrink-0">
-                        <MiniWave positive />
+                        <MiniWave positive={collegeOnTimeRate > 0} />
                     </div>
                 </div>
 
@@ -1981,18 +1961,20 @@ function SlideFour({ data, isDark = false }: any) {
                         <div className="min-w-0">
                             <p className="text-xs font-semibold text-slate-600 dark:text-slate-400">Zero overdue faculty</p>
                             <p className="text-3xl font-black text-slate-900 dark:text-white tabular-nums tracking-tight mt-0.5">
-                                {data?.kpis?.zero_overdue_faculty ?? 3}
+                                {zeroOverdueFaculty}
                             </p>
-                            <p className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1 mt-0.5">
-                                <ArrowUpRight size={13} /> +2 vs. last semester
+                            <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-0.5">
+                                {zeroOverdueFaculty > 0
+                                    ? `Out of ${totalFaculty} college faculty`
+                                    : 'Awaiting compliant submissions'}
                             </p>
                         </div>
                     </div>
                     <div className="shrink-0 flex items-end gap-1.5 h-7 text-amber-500">
-                        <span className="w-1.5 h-2.5 rounded-full bg-amber-400 opacity-60" />
-                        <span className="w-1.5 h-4.5 rounded-full bg-amber-400 opacity-75" />
-                        <span className="w-1.5 h-6 rounded-full bg-amber-500 opacity-90" />
-                        <span className="w-1.5 h-7 rounded-full bg-amber-500" />
+                        <span className={`w-1.5 h-2.5 rounded-full ${zeroOverdueFaculty > 0 ? 'bg-amber-400 opacity-60' : 'bg-slate-300 dark:bg-slate-700'}`} />
+                        <span className={`w-1.5 h-4.5 rounded-full ${zeroOverdueFaculty > 0 ? 'bg-amber-400 opacity-75' : 'bg-slate-300 dark:bg-slate-700'}`} />
+                        <span className={`w-1.5 h-6 rounded-full ${zeroOverdueFaculty > 0 ? 'bg-amber-500 opacity-90' : 'bg-slate-300 dark:bg-slate-700'}`} />
+                        <span className={`w-1.5 h-7 rounded-full ${zeroOverdueFaculty > 0 ? 'bg-amber-500' : 'bg-slate-300 dark:bg-slate-700'}`} />
                     </div>
                 </div>
             </div>
@@ -2038,162 +2020,218 @@ function SlideFour({ data, isDark = false }: any) {
                         </div>
                     </div>
 
-                    {/* Podium Stage for Top 3 with Laurel Wreaths and Visible Height Steps */}
+                    {/* Podium Stage for Top 3 (Stadiums always visible; empty slots when no qualifying records exist) */}
                     <div className="relative z-10 flex items-end justify-center gap-3 sm:gap-5 pt-8 pb-3 my-auto shrink-0">
                         {/* Rank 2 (Left - Medium Step: 135px Base) */}
-                        {rank2 && (
-                            <div className="flex flex-col items-center w-36 sm:w-44 text-center">
-                                {/* Avatar with Silver Laurel Wreath */}
-                                <div className="relative mb-3 flex items-center justify-center">
-                                    <div className="absolute -inset-4 w-28 h-24 pointer-events-none z-10 flex items-center justify-center">
-                                        <svg viewBox="0 0 140 105" className="w-full h-full drop-shadow-[0_2px_8px_rgba(186,230,253,0.5)]" fill="none">
-                                            <path d="M36 86 C26 74 20 54 23 34 C25 24 30 14 36 6" stroke="#93C5FD" strokeWidth="2" strokeLinecap="round" />
-                                            <path d="M36 82 C29 82 26 76 30 72 C33 68 36 74 36 82 Z" fill="#BAE6FD" />
-                                            <path d="M29 70 C22 70 19 64 23 60 C26 56 30 62 29 70 Z" fill="#93C5FD" />
-                                            <path d="M24 56 C17 54 16 48 19 44 C22 40 26 46 24 56 Z" fill="#E0F2FE" />
-                                            <path d="M22 40 C16 36 16 30 21 26 C25 22 27 30 22 40 Z" fill="#BAE6FD" />
-                                            <path d="M25 24 C22 18 23 12 28 10 C32 8 33 16 25 24 Z" fill="#93C5FD" />
-                                            <path d="M104 86 C114 74 120 54 117 34 C115 24 110 14 104 6" stroke="#93C5FD" strokeWidth="2" strokeLinecap="round" />
-                                            <path d="M104 82 C111 82 114 76 110 72 C107 68 104 74 104 82 Z" fill="#BAE6FD" />
-                                            <path d="M111 70 C118 70 121 64 117 60 C114 56 110 62 111 70 Z" fill="#93C5FD" />
-                                            <path d="M116 56 C123 54 124 48 121 44 C118 40 114 46 116 56 Z" fill="#E0F2FE" />
-                                            <path d="M118 40 C124 36 124 30 119 26 C115 22 113 30 118 40 Z" fill="#BAE6FD" />
-                                            <path d="M115 24 C118 18 117 12 112 10 C108 8 107 16 115 24 Z" fill="#93C5FD" />
-                                        </svg>
-                                    </div>
-                                    <div className="w-16 h-16 rounded-full p-1 bg-gradient-to-b from-sky-200 via-sky-400 to-[#175C94] shadow-[0_0_15px_rgba(147,197,253,0.5)] relative z-0">
-                                        <div className="w-full h-full rounded-full bg-slate-900 overflow-hidden flex items-center justify-center text-xs font-black text-white">
-                                            {rank2.photo_url ? (
-                                                <img src={rank2.photo_url} alt={rank2.name} className="w-full h-full object-cover" />
-                                            ) : (
-                                                rank2.initials || 'JV'
-                                            )}
+                        <div className="flex flex-col items-center w-36 sm:w-44 text-center">
+                            <div className="relative mb-3 flex items-center justify-center">
+                                {rank2 ? (
+                                    <>
+                                        <div className="absolute -inset-4 w-28 h-24 pointer-events-none z-10 flex items-center justify-center">
+                                            <svg viewBox="0 0 140 105" className="w-full h-full drop-shadow-[0_2px_8px_rgba(186,230,253,0.5)]" fill="none">
+                                                <path d="M36 86 C26 74 20 54 23 34 C25 24 30 14 36 6" stroke="#93C5FD" strokeWidth="2" strokeLinecap="round" />
+                                                <path d="M36 82 C29 82 26 76 30 72 C33 68 36 74 36 82 Z" fill="#BAE6FD" />
+                                                <path d="M29 70 C22 70 19 64 23 60 C26 56 30 62 29 70 Z" fill="#93C5FD" />
+                                                <path d="M24 56 C17 54 16 48 19 44 C22 40 26 46 24 56 Z" fill="#E0F2FE" />
+                                                <path d="M22 40 C16 36 16 30 21 26 C25 22 27 30 22 40 Z" fill="#BAE6FD" />
+                                                <path d="M25 24 C22 18 23 12 28 10 C32 8 33 16 25 24 Z" fill="#93C5FD" />
+                                                <path d="M104 86 C114 74 120 54 117 34 C115 24 110 14 104 6" stroke="#93C5FD" strokeWidth="2" strokeLinecap="round" />
+                                                <path d="M104 82 C111 82 114 76 110 72 C107 68 104 74 104 82 Z" fill="#BAE6FD" />
+                                                <path d="M111 70 C118 70 121 64 117 60 C114 56 110 62 111 70 Z" fill="#93C5FD" />
+                                                <path d="M116 56 C123 54 124 48 121 44 C118 40 114 46 116 56 Z" fill="#E0F2FE" />
+                                                <path d="M118 40 C124 36 124 30 119 26 C115 22 113 30 118 40 Z" fill="#BAE6FD" />
+                                                <path d="M115 24 C118 18 117 12 112 10 C108 8 107 16 115 24 Z" fill="#93C5FD" />
+                                            </svg>
                                         </div>
+                                        <div className="w-16 h-16 rounded-full p-1 bg-gradient-to-b from-sky-200 via-sky-400 to-[#175C94] shadow-[0_0_15px_rgba(147,197,253,0.5)] relative z-0">
+                                            <div className="w-full h-full rounded-full bg-slate-900 overflow-hidden flex items-center justify-center text-xs font-black text-white">
+                                                {rank2.photo_url ? (
+                                                    <img src={rank2.photo_url} alt={rank2.name} className="w-full h-full object-cover" />
+                                                ) : (
+                                                    rank2.initials
+                                                )}
+                                            </div>
+                                        </div>
+                                    </>
+                                ) : (
+                                    <div className="w-16 h-16 rounded-full border-2 border-dashed border-sky-300/30 bg-white/5 flex items-center justify-center text-white/30">
+                                        <User size={24} />
                                     </div>
-                                </div>
-
-                                {/* Step Podium Block (Height: 135px - Middle Step) */}
-                                <div className="w-full h-[135px] rounded-2xl bg-gradient-to-b from-[#175C94] via-[#0B3A67] to-[#072445] p-3 text-white border-t-2 border-sky-300 border-x border-b border-sky-400/30 shadow-[0_8px_20px_rgba(11,58,103,0.5)] flex flex-col items-center justify-between">
-                                    <span className="text-xs font-black px-3 py-0.5 rounded-full bg-sky-200 text-[#072445] shadow-xs">
-                                        2
-                                    </span>
-                                    <div className="min-w-0 w-full my-auto">
-                                        <p className="text-xs sm:text-sm font-black truncate w-full">{rank2.name}</p>
-                                        <p className="text-[10px] font-bold text-sky-200 uppercase tracking-wider">{rank2.program}</p>
-                                    </div>
-                                    <div className="w-full px-2 py-0.5 rounded-lg bg-black/40 border border-white/10 text-[11px] font-black text-white">
-                                        {rank2.value || `${rank2.on_time_rate}%`} <span className="text-[9.5px] font-normal text-white/70">On-time rate</span>
-                                    </div>
-                                </div>
+                                )}
                             </div>
-                        )}
+
+                            <div className={`w-full h-[135px] rounded-2xl p-3 text-white flex flex-col items-center justify-between ${rank2
+                                ? 'bg-gradient-to-b from-[#175C94] via-[#0B3A67] to-[#072445] border-t-2 border-sky-300 border-x border-b border-sky-400/30 shadow-[0_8px_20px_rgba(11,58,103,0.5)]'
+                                : 'bg-white/[0.04] border border-dashed border-sky-300/25'
+                                }`}>
+                                <span className={`text-xs font-black px-3 py-0.5 rounded-full shadow-xs ${rank2 ? 'bg-sky-200 text-[#072445]' : 'bg-white/10 text-white/40'}`}>
+                                    2
+                                </span>
+                                {rank2 ? (
+                                    <>
+                                        <div className="min-w-0 w-full my-auto">
+                                            <p className="text-xs sm:text-sm font-black truncate w-full">{rank2.name}</p>
+                                            <p className="text-[10px] font-bold text-sky-200 uppercase tracking-wider">{rank2.program}</p>
+                                        </div>
+                                        <div className="w-full px-2 py-0.5 rounded-lg bg-black/40 border border-white/10 text-[11px] font-black text-white truncate">
+                                            {rank2.value} <span className="text-[9.5px] font-normal text-white/70">{rank2.subtext || activeCategory.metric}</span>
+                                        </div>
+                                    </>
+                                ) : (
+                                    <>
+                                        <div className="min-w-0 w-full my-auto">
+                                            <p className="text-xs font-bold text-white/45">Position Open</p>
+                                            <p className="text-[10px] text-white/30 mt-0.5">Awaiting records</p>
+                                        </div>
+                                        <div className="w-full px-2 py-0.5 rounded-lg bg-black/20 border border-white/5 text-[10px] font-semibold text-white/35">
+                                            —
+                                        </div>
+                                    </>
+                                )}
+                            </div>
+                        </div>
 
                         {/* Rank 1 (Center - Elevated Tallest Step: 175px Base) */}
-                        {rank1 && (
-                            <div className="flex flex-col items-center w-40 sm:w-52 text-center -mt-8 z-20">
-                                {/* Golden Crown & Avatar with Golden Laurel Wreath */}
-                                <div className="relative mb-3 flex items-center justify-center">
-                                    {/* Gold Laurel Wreath surrounding the avatar */}
-                                    <div className="absolute -inset-5 w-36 h-28 pointer-events-none z-10 flex items-center justify-center">
-                                        <svg viewBox="0 0 160 120" className="w-full h-full drop-shadow-[0_2px_12px_rgba(245,158,11,0.6)]" fill="none">
-                                            <path d="M42 98 C30 84 22 62 26 38 C28 26 34 16 42 8" stroke="#F59E0B" strokeWidth="2.5" strokeLinecap="round" />
-                                            <path d="M42 94 C34 94 30 88 34 84 C38 80 42 86 42 94 Z" fill="#FBBF24" />
-                                            <path d="M34 80 C26 80 22 74 26 70 C30 66 34 72 34 80 Z" fill="#F59E0B" />
-                                            <path d="M28 64 C20 62 18 54 22 50 C26 46 30 52 28 64 Z" fill="#FBBF24" />
-                                            <path d="M25 46 C18 42 18 34 24 30 C28 26 31 34 25 46 Z" fill="#F59E0B" />
-                                            <path d="M28 28 C24 22 26 14 32 12 C36 10 37 18 28 28 Z" fill="#FBBF24" />
-                                            <path d="M36 14 C34 8 38 2 44 2 C48 2 47 8 36 14 Z" fill="#FDE68A" />
-                                            <path d="M118 98 C130 84 138 62 134 38 C132 26 126 16 118 8" stroke="#F59E0B" strokeWidth="2.5" strokeLinecap="round" />
-                                            <path d="M118 94 C126 94 130 88 126 84 C122 80 118 86 118 94 Z" fill="#FBBF24" />
-                                            <path d="M126 80 C134 80 138 74 134 70 C130 66 126 72 126 80 Z" fill="#F59E0B" />
-                                            <path d="M132 64 C140 62 142 54 138 50 C134 46 130 52 132 64 Z" fill="#FBBF24" />
-                                            <path d="M135 46 C142 42 142 34 136 30 C132 26 129 34 135 46 Z" fill="#F59E0B" />
-                                            <path d="M132 28 C136 22 134 14 128 12 C124 10 123 18 132 28 Z" fill="#FBBF24" />
-                                            <path d="M124 14 C126 8 122 2 116 2 C112 2 113 8 124 14 Z" fill="#FDE68A" />
-                                        </svg>
-                                    </div>
-
-                                    {/* Floating Gold Crown above Wreath */}
-                                    <div className="absolute -top-7 z-20 text-amber-300 drop-shadow-[0_2px_8px_rgba(245,158,11,0.8)] animate-bounce duration-1000">
-                                        <svg viewBox="0 0 24 24" className="w-7 h-7 fill-amber-400 text-amber-300" stroke="currentColor" strokeWidth="1.5">
-                                            <path d="M2 18h20v2H2v-2zm1.5-1.5L2 6l5.5 5 4.5-8 4.5 8 5.5-5-1.5 10.5h-17z" />
-                                        </svg>
-                                    </div>
-
-                                    <div className="w-20 h-20 rounded-full p-1.5 bg-gradient-to-b from-amber-300 via-amber-500 to-[#8B1E3F] shadow-[0_0_25px_rgba(245,158,11,0.7)] ring-4 ring-amber-400/40 relative z-0">
-                                        <div className="w-full h-full rounded-full bg-slate-900 overflow-hidden flex items-center justify-center text-sm font-black text-white">
-                                            {rank1.photo_url ? (
-                                                <img src={rank1.photo_url} alt={rank1.name} className="w-full h-full object-cover" />
-                                            ) : (
-                                                rank1.initials || 'AR'
-                                            )}
+                        <div className="flex flex-col items-center w-40 sm:w-52 text-center -mt-8 z-20">
+                            <div className="relative mb-3 flex items-center justify-center">
+                                {rank1 ? (
+                                    <>
+                                        <div className="absolute -inset-5 w-36 h-28 pointer-events-none z-10 flex items-center justify-center">
+                                            <svg viewBox="0 0 160 120" className="w-full h-full drop-shadow-[0_2px_12px_rgba(245,158,11,0.6)]" fill="none">
+                                                <path d="M42 98 C30 84 22 62 26 38 C28 26 34 16 42 8" stroke="#F59E0B" strokeWidth="2.5" strokeLinecap="round" />
+                                                <path d="M42 94 C34 94 30 88 34 84 C38 80 42 86 42 94 Z" fill="#FBBF24" />
+                                                <path d="M34 80 C26 80 22 74 26 70 C30 66 34 72 34 80 Z" fill="#F59E0B" />
+                                                <path d="M28 64 C20 62 18 54 22 50 C26 46 30 52 28 64 Z" fill="#FBBF24" />
+                                                <path d="M25 46 C18 42 18 34 24 30 C28 26 31 34 25 46 Z" fill="#F59E0B" />
+                                                <path d="M28 28 C24 22 26 14 32 12 C36 10 37 18 28 28 Z" fill="#FBBF24" />
+                                                <path d="M36 14 C34 8 38 2 44 2 C48 2 47 8 36 14 Z" fill="#FDE68A" />
+                                                <path d="M118 98 C130 84 138 62 134 38 C132 26 126 16 118 8" stroke="#F59E0B" strokeWidth="2.5" strokeLinecap="round" />
+                                                <path d="M118 94 C126 94 130 88 126 84 C122 80 118 86 118 94 Z" fill="#FBBF24" />
+                                                <path d="M126 80 C134 80 138 74 134 70 C130 66 126 72 126 80 Z" fill="#F59E0B" />
+                                                <path d="M132 64 C140 62 142 54 138 50 C134 46 130 52 132 64 Z" fill="#FBBF24" />
+                                                <path d="M135 46 C142 42 142 34 136 30 C132 26 129 34 135 46 Z" fill="#F59E0B" />
+                                                <path d="M132 28 C136 22 134 14 128 12 C124 10 123 18 132 28 Z" fill="#FBBF24" />
+                                                <path d="M124 14 C126 8 122 2 116 2 C112 2 113 8 124 14 Z" fill="#FDE68A" />
+                                            </svg>
                                         </div>
-                                    </div>
-                                </div>
 
-                                {/* Step Podium Block (Height: 175px - Tallest Step) */}
-                                <div className="w-full h-[175px] rounded-2xl bg-gradient-to-b from-[#8B1E3F] via-[#68152E] to-[#3B0A18] p-3.5 text-white border-t-2 border-amber-300 border-x border-b border-rose-400/50 shadow-[0_12px_28px_rgba(139,30,63,0.6)] flex flex-col items-center justify-between">
-                                    <span className="text-sm font-black px-3.5 py-0.5 rounded-full bg-gradient-to-r from-amber-300 to-amber-500 text-slate-950 shadow-md">
-                                        1
-                                    </span>
-                                    <div className="min-w-0 w-full my-auto">
-                                        <p className="text-sm sm:text-base font-black truncate w-full">{rank1.name}</p>
-                                        <p className="text-[11px] font-bold text-amber-200 uppercase tracking-wider">{rank1.program}</p>
+                                        <div className="absolute -top-7 z-20 text-amber-300 drop-shadow-[0_2px_8px_rgba(245,158,11,0.8)] animate-bounce duration-1000">
+                                            <svg viewBox="0 0 24 24" className="w-7 h-7 fill-amber-400 text-amber-300" stroke="currentColor" strokeWidth="1.5">
+                                                <path d="M2 18h20v2H2v-2zm1.5-1.5L2 6l5.5 5 4.5-8 4.5 8 5.5-5-1.5 10.5h-17z" />
+                                            </svg>
+                                        </div>
+
+                                        <div className="w-20 h-20 rounded-full p-1.5 bg-gradient-to-b from-amber-300 via-amber-500 to-[#8B1E3F] shadow-[0_0_25px_rgba(245,158,11,0.7)] ring-4 ring-amber-400/40 relative z-0">
+                                            <div className="w-full h-full rounded-full bg-slate-900 overflow-hidden flex items-center justify-center text-sm font-black text-white">
+                                                {rank1.photo_url ? (
+                                                    <img src={rank1.photo_url} alt={rank1.name} className="w-full h-full object-cover" />
+                                                ) : (
+                                                    rank1.initials
+                                                )}
+                                            </div>
+                                        </div>
+                                    </>
+                                ) : (
+                                    <div className="w-20 h-20 rounded-full border-2 border-dashed border-amber-300/35 bg-white/5 flex items-center justify-center text-amber-300/35">
+                                        <Trophy size={28} />
                                     </div>
-                                    <div className="w-full px-2.5 py-1 rounded-lg bg-black/40 border border-white/20 text-xs font-black text-amber-300 shadow-inner">
-                                        {rank1.value || `${rank1.on_time_rate}%`} <span className="text-[10px] font-normal text-white/80">On-time rate</span>
-                                    </div>
-                                </div>
+                                )}
                             </div>
-                        )}
+
+                            <div className={`w-full h-[175px] rounded-2xl p-3.5 text-white flex flex-col items-center justify-between ${rank1
+                                ? 'bg-gradient-to-b from-[#8B1E3F] via-[#68152E] to-[#3B0A18] border-t-2 border-amber-300 border-x border-b border-rose-400/50 shadow-[0_12px_28px_rgba(139,30,63,0.6)]'
+                                : 'bg-white/[0.05] border border-dashed border-amber-300/30'
+                                }`}>
+                                <span className={`text-sm font-black px-3.5 py-0.5 rounded-full shadow-md ${rank1 ? 'bg-gradient-to-r from-amber-300 to-amber-500 text-slate-950' : 'bg-white/10 text-white/45'}`}>
+                                    1
+                                </span>
+                                {rank1 ? (
+                                    <>
+                                        <div className="min-w-0 w-full my-auto">
+                                            <p className="text-sm sm:text-base font-black truncate w-full">{rank1.name}</p>
+                                            <p className="text-[11px] font-bold text-amber-200 uppercase tracking-wider">{rank1.program}</p>
+                                        </div>
+                                        <div className="w-full px-2.5 py-1 rounded-lg bg-black/40 border border-white/20 text-xs font-black text-amber-300 shadow-inner truncate">
+                                            {rank1.value} <span className="text-[10px] font-normal text-white/80">{rank1.subtext || activeCategory.metric}</span>
+                                        </div>
+                                    </>
+                                ) : (
+                                    <>
+                                        <div className="min-w-0 w-full my-auto">
+                                            <p className="text-sm font-bold text-white/50">Top Spot Open</p>
+                                            <p className="text-[10.5px] text-white/35 mt-1">No qualifying records yet</p>
+                                        </div>
+                                        <div className="w-full px-2.5 py-1 rounded-lg bg-black/20 border border-white/5 text-[10.5px] font-semibold text-white/35">
+                                            —
+                                        </div>
+                                    </>
+                                )}
+                            </div>
+                        </div>
 
                         {/* Rank 3 (Right - Lowest Step: 95px Base) */}
-                        {rank3 && (
-                            <div className="flex flex-col items-center w-36 sm:w-44 text-center">
-                                {/* Avatar with Bronze Laurel Wreath */}
-                                <div className="relative mb-3 flex items-center justify-center">
-                                    <div className="absolute -inset-4 w-28 h-24 pointer-events-none z-10 flex items-center justify-center">
-                                        <svg viewBox="0 0 140 105" className="w-full h-full drop-shadow-[0_2px_8px_rgba(244,114,182,0.4)]" fill="none">
-                                            <path d="M36 86 C26 74 20 54 23 34 C25 24 30 14 36 6" stroke="#F43F5E" strokeWidth="2" strokeLinecap="round" />
-                                            <path d="M36 82 C29 82 26 76 30 72 C33 68 36 74 36 82 Z" fill="#FDA4AF" />
-                                            <path d="M29 70 C22 70 19 64 23 60 C26 56 30 62 29 70 Z" fill="#F43F5E" />
-                                            <path d="M24 56 C17 54 16 48 19 44 C22 40 26 46 24 56 Z" fill="#FECDD3" />
-                                            <path d="M22 40 C16 36 16 30 21 26 C25 22 27 30 22 40 Z" fill="#FDA4AF" />
-                                            <path d="M25 24 C22 18 23 12 28 10 C32 8 33 16 25 24 Z" fill="#F43F5E" />
-                                            <path d="M104 86 C114 74 120 54 117 34 C115 24 110 14 104 6" stroke="#F43F5E" strokeWidth="2" strokeLinecap="round" />
-                                            <path d="M104 82 C111 82 114 76 110 72 C107 68 104 74 104 82 Z" fill="#FDA4AF" />
-                                            <path d="M111 70 C118 70 121 64 117 60 C114 56 110 62 111 70 Z" fill="#F43F5E" />
-                                            <path d="M116 56 C123 54 124 48 121 44 C118 40 114 46 116 56 Z" fill="#FECDD3" />
-                                            <path d="M118 40 C124 36 124 30 119 26 C115 22 113 30 118 40 Z" fill="#FDA4AF" />
-                                            <path d="M115 24 C118 18 117 12 112 10 C108 8 107 16 115 24 Z" fill="#F43F5E" />
-                                        </svg>
-                                    </div>
-                                    <div className="w-16 h-16 rounded-full p-1 bg-gradient-to-b from-rose-300 via-rose-500 to-[#581024] shadow-[0_0_15px_rgba(244,63,94,0.4)] relative z-0">
-                                        <div className="w-full h-full rounded-full bg-slate-900 overflow-hidden flex items-center justify-center text-xs font-black text-white">
-                                            {rank3.photo_url ? (
-                                                <img src={rank3.photo_url} alt={rank3.name} className="w-full h-full object-cover" />
-                                            ) : (
-                                                rank3.initials || 'CK'
-                                            )}
+                        <div className="flex flex-col items-center w-36 sm:w-44 text-center">
+                            <div className="relative mb-3 flex items-center justify-center">
+                                {rank3 ? (
+                                    <>
+                                        <div className="absolute -inset-4 w-28 h-24 pointer-events-none z-10 flex items-center justify-center">
+                                            <svg viewBox="0 0 140 105" className="w-full h-full drop-shadow-[0_2px_8px_rgba(244,114,182,0.4)]" fill="none">
+                                                <path d="M36 86 C26 74 20 54 23 34 C25 24 30 14 36 6" stroke="#F43F5E" strokeWidth="2" strokeLinecap="round" />
+                                                <path d="M36 82 C29 82 26 76 30 72 C33 68 36 74 36 82 Z" fill="#FDA4AF" />
+                                                <path d="M29 70 C22 70 19 64 23 60 C26 56 30 62 29 70 Z" fill="#F43F5E" />
+                                                <path d="M24 56 C17 54 16 48 19 44 C22 40 26 46 24 56 Z" fill="#FECDD3" />
+                                                <path d="M22 40 C16 36 16 30 21 26 C25 22 27 30 22 40 Z" fill="#FDA4AF" />
+                                                <path d="M25 24 C22 18 23 12 28 10 C32 8 33 16 25 24 Z" fill="#F43F5E" />
+                                                <path d="M104 86 C114 74 120 54 117 34 C115 24 110 14 104 6" stroke="#F43F5E" strokeWidth="2" strokeLinecap="round" />
+                                                <path d="M104 82 C111 82 114 76 110 72 C107 68 104 74 104 82 Z" fill="#FDA4AF" />
+                                                <path d="M111 70 C118 70 121 64 117 60 C114 56 110 62 111 70 Z" fill="#F43F5E" />
+                                                <path d="M116 56 C123 54 124 48 121 44 C118 40 114 46 116 56 Z" fill="#FECDD3" />
+                                                <path d="M118 40 C124 36 124 30 119 26 C115 22 113 30 118 40 Z" fill="#FDA4AF" />
+                                                <path d="M115 24 C118 18 117 12 112 10 C108 8 107 16 115 24 Z" fill="#F43F5E" />
+                                            </svg>
                                         </div>
+                                        <div className="w-16 h-16 rounded-full p-1 bg-gradient-to-b from-rose-300 via-rose-500 to-[#581024] shadow-[0_0_15px_rgba(244,63,94,0.4)] relative z-0">
+                                            <div className="w-full h-full rounded-full bg-slate-900 overflow-hidden flex items-center justify-center text-xs font-black text-white">
+                                                {rank3.photo_url ? (
+                                                    <img src={rank3.photo_url} alt={rank3.name} className="w-full h-full object-cover" />
+                                                ) : (
+                                                    rank3.initials
+                                                )}
+                                            </div>
+                                        </div>
+                                    </>
+                                ) : (
+                                    <div className="w-16 h-16 rounded-full border-2 border-dashed border-rose-300/30 bg-white/5 flex items-center justify-center text-white/30">
+                                        <User size={24} />
                                     </div>
-                                </div>
-
-                                {/* Step Podium Block (Height: 95px - Lowest Step) */}
-                                <div className="w-full h-[95px] rounded-2xl bg-gradient-to-b from-[#581024] via-[#400B1A] to-[#24050D] p-3 text-white border-t-2 border-rose-300 border-x border-b border-rose-400/30 shadow-[0_6px_16px_rgba(88,16,36,0.5)] flex flex-col items-center justify-between">
-                                    <span className="text-xs font-black px-3 py-0.5 rounded-full bg-rose-200 text-[#581024] shadow-xs">
-                                        3
-                                    </span>
-                                    <div className="min-w-0 w-full my-auto">
-                                        <p className="text-xs sm:text-sm font-black truncate w-full">{rank3.name}</p>
-                                        <p className="text-[10px] font-bold text-rose-300 uppercase tracking-wider">{rank3.program}</p>
-                                    </div>
-                                    <div className="w-full px-2 py-0.5 rounded-lg bg-black/40 border border-white/10 text-[11px] font-black text-white">
-                                        {rank3.value || `${rank3.on_time_rate}%`} <span className="text-[9.5px] font-normal text-white/70">On-time rate</span>
-                                    </div>
-                                </div>
+                                )}
                             </div>
-                        )}
+
+                            <div className={`w-full h-[95px] rounded-2xl p-2.5 text-white flex flex-col items-center justify-between ${rank3
+                                ? 'bg-gradient-to-b from-[#581024] via-[#400B1A] to-[#24050D] border-t-2 border-rose-300 border-x border-b border-rose-400/30 shadow-[0_6px_16px_rgba(88,16,36,0.5)]'
+                                : 'bg-white/[0.04] border border-dashed border-rose-300/25'
+                                }`}>
+                                <span className={`text-xs font-black px-3 py-0.5 rounded-full shadow-xs ${rank3 ? 'bg-rose-200 text-[#581024]' : 'bg-white/10 text-white/40'}`}>
+                                    3
+                                </span>
+                                {rank3 ? (
+                                    <>
+                                        <div className="min-w-0 w-full my-auto">
+                                            <p className="text-xs sm:text-sm font-black truncate w-full">{rank3.name}</p>
+                                            <p className="text-[10px] font-bold text-rose-300 uppercase tracking-wider">{rank3.program}</p>
+                                        </div>
+                                        <div className="w-full px-2 py-0.5 rounded-lg bg-black/40 border border-white/10 text-[11px] font-black text-white truncate">
+                                            {rank3.value} <span className="text-[9.5px] font-normal text-white/70">{rank3.subtext || activeCategory.metric}</span>
+                                        </div>
+                                    </>
+                                ) : (
+                                    <div className="min-w-0 w-full my-auto">
+                                        <p className="text-xs font-bold text-white/45">Position Open</p>
+                                        <p className="text-[10px] text-white/30">Awaiting records</p>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
                     </div>
 
                     {/* Table of Remaining Ranks (4, 5, etc.) */}
@@ -2205,50 +2243,58 @@ function SlideFour({ data, isDark = false }: any) {
                             </div>
                             <div className="flex items-center gap-8">
                                 <span>PROGRAM</span>
-                                <span>ON-TIME RATE</span>
+                                <span>{activeMetricHeader}</span>
                             </div>
                         </div>
 
-                        {runnersUp.map((f: any, idx: number) => {
-                            const rankNum = idx + 4;
-                            return (
-                                <div
-                                    key={idx}
-                                    className="flex items-center justify-between px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/5 transition-all text-xs"
-                                >
-                                    <div className="flex items-center gap-3 min-w-0">
-                                        <span className="w-5 h-5 rounded-md bg-white/10 flex items-center justify-center font-bold text-white/80 shrink-0">
-                                            {rankNum}
-                                        </span>
-                                        <div className="w-7 h-7 rounded-full bg-white/20 overflow-hidden flex items-center justify-center text-[10px] font-bold text-white shrink-0">
-                                            {f.photo_url ? (
-                                                <img src={f.photo_url} alt={f.name} className="w-full h-full object-cover" />
-                                            ) : (
-                                                f.initials || 'FA'
-                                            )}
-                                        </div>
-                                        <span className="font-extrabold text-white truncate max-w-[150px]">{f.name}</span>
-                                    </div>
-
-                                    <div className="flex items-center gap-8 shrink-0">
-                                        <span className="text-white/80 font-bold uppercase tracking-wider w-12 text-center">{f.program}</span>
-                                        <div className="flex items-center gap-2 w-28 justify-end">
-                                            <div className="w-16 h-1.5 rounded-full bg-white/20 overflow-hidden">
-                                                <div
-                                                    className="h-full bg-emerald-400 rounded-full"
-                                                    style={{ width: `${Math.min(100, f.progress ?? f.on_time_rate ?? 16.7)}%` }}
-                                                />
+                        {runnersUp.length > 0 ? (
+                            runnersUp.map((f: any, idx: number) => {
+                                const rankNum = idx + 4;
+                                return (
+                                    <div
+                                        key={idx}
+                                        className="flex items-center justify-between px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/5 transition-all text-xs"
+                                    >
+                                        <div className="flex items-center gap-3 min-w-0">
+                                            <span className="w-5 h-5 rounded-md bg-white/10 flex items-center justify-center font-bold text-white/80 shrink-0">
+                                                {rankNum}
+                                            </span>
+                                            <div className="w-7 h-7 rounded-full bg-white/20 overflow-hidden flex items-center justify-center text-[10px] font-bold text-white shrink-0">
+                                                {f.photo_url ? (
+                                                    <img src={f.photo_url} alt={f.name} className="w-full h-full object-cover" />
+                                                ) : (
+                                                    f.initials
+                                                )}
                                             </div>
-                                            <span className="font-black text-white tabular-nums">{f.value || `${f.on_time_rate}%`}</span>
+                                            <span className="font-extrabold text-white truncate max-w-[150px]">{f.name}</span>
+                                        </div>
+
+                                        <div className="flex items-center gap-8 shrink-0">
+                                            <span className="text-white/80 font-bold uppercase tracking-wider w-12 text-center">{f.program}</span>
+                                            <div className="flex items-center gap-2 w-28 justify-end">
+                                                <div className="w-16 h-1.5 rounded-full bg-white/20 overflow-hidden">
+                                                    <div
+                                                        className="h-full bg-emerald-400 rounded-full"
+                                                        style={{ width: `${Math.min(100, Math.max(0, Number(f.progress ?? 0)))}%` }}
+                                                    />
+                                                </div>
+                                                <span className="font-black text-white tabular-nums">{f.value}</span>
+                                            </div>
                                         </div>
                                     </div>
-                                </div>
-                            );
-                        })}
+                                );
+                            })
+                        ) : (
+                            <div className="px-3 py-3 rounded-xl bg-white/[0.04] border border-dashed border-white/10 text-center text-[11px] font-medium text-white/55">
+                                {currentLeaders.length === 0
+                                    ? `No qualifying faculty records yet for ${activeCategory.title}. Podium will populate automatically once recorded.`
+                                    : `Showing all ${currentLeaders.length} qualifying faculty member${currentLeaders.length === 1 ? '' : 's'} on the podium.`}
+                            </div>
+                        )}
                     </div>
                 </div>
 
-                {/* Right Column (Col 5): Recent Outputs & Highlights with Gradient Headers */}
+                {/* Right Column (Col 5): Recent Outputs & Highlights (100% DB-backed) */}
                 <div className="col-span-5 flex h-full min-h-0 flex-col gap-3.5">
                     {/* Recent Outputs Status */}
                     <div
@@ -2257,7 +2303,6 @@ function SlideFour({ data, isDark = false }: any) {
                             : 'bg-white border-slate-200/90 text-slate-900'
                             }`}
                     >
-                        {/* Gradient Header Banner */}
                         <div className="px-5 py-3.5 bg-gradient-to-r from-[#072445] via-[#0B3A67] to-[#581024] text-white flex items-center justify-between shrink-0 shadow-xs">
                             <div className="flex items-center gap-2.5">
                                 <div className="w-8 h-8 rounded-xl bg-white/15 flex items-center justify-center text-white shrink-0 border border-white/20 shadow-2xs">
@@ -2268,50 +2313,46 @@ function SlideFour({ data, isDark = false }: any) {
                         </div>
 
                         <div className="p-4 sm:p-5 flex-1 min-h-0 overflow-y-auto tv-scrollbar pr-1 flex flex-col justify-center gap-2.5">
-                            <div className="flex items-center justify-between gap-2 p-2.5 px-3 rounded-2xl bg-slate-50/80 dark:bg-white/[0.02] border border-slate-100 dark:border-white/5">
-                                <div className="flex items-center gap-2.5 min-w-0">
-                                    <div className="h-8 w-8 rounded-xl bg-rose-100 dark:bg-rose-500/20 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
-                                        <FileText size={15} />
-                                    </div>
-                                    <div className="min-w-0">
-                                        <p className="truncate text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">TOS/TQ Submission</p>
-                                        <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400 mt-0.5">Deadline: Oct 10, 2026</p>
-                                    </div>
-                                </div>
-                                <span className="text-[11px] font-black px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-600 dark:bg-rose-500/20 dark:text-rose-300 border border-rose-200/60 shrink-0">
-                                    3 pending
-                                </span>
-                            </div>
+                            {recentOutputs.length > 0 ? (
+                                recentOutputs.map((output: any) => {
+                                    const badgeStyles = output.tone === 'emerald'
+                                        ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/20 dark:text-emerald-300 border-emerald-200/60'
+                                        : output.tone === 'rose'
+                                            ? 'bg-rose-50 text-rose-600 dark:bg-rose-500/20 dark:text-rose-300 border-rose-200/60'
+                                            : 'bg-blue-50 text-blue-600 dark:bg-blue-500/20 dark:text-blue-300 border-blue-200/60';
 
-                            <div className="flex items-center justify-between gap-2 p-2.5 px-3 rounded-2xl bg-slate-50/80 dark:bg-white/[0.02] border border-slate-100 dark:border-white/5">
-                                <div className="flex items-center gap-2.5 min-w-0">
-                                    <div className="h-8 w-8 rounded-xl bg-[#0B3A67]/10 dark:bg-[#0B3A67]/25 text-[#0B3A67] dark:text-[#93C5FD] flex items-center justify-center shrink-0">
-                                        <Users size={15} />
-                                    </div>
-                                    <div className="min-w-0">
-                                        <p className="truncate text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">Faculty Workload</p>
-                                        <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400 mt-0.5">Deadline: Oct 12, 2026</p>
-                                    </div>
-                                </div>
-                                <span className="text-[11px] font-black px-2.5 py-0.5 rounded-full bg-[#0B3A67]/10 text-[#0B3A67] dark:bg-[#0B3A67]/30 dark:text-[#93C5FD] border border-[#0B3A67]/20 shrink-0">
-                                    2 pending
-                                </span>
-                            </div>
+                                    const iconStyles = output.tone === 'emerald'
+                                        ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400'
+                                        : output.tone === 'rose'
+                                            ? 'bg-rose-100 dark:bg-rose-500/20 text-rose-600 dark:text-rose-400'
+                                            : 'bg-blue-100 dark:bg-blue-500/20 text-blue-600 dark:text-blue-400';
 
-                            <div className="flex items-center justify-between gap-2 p-2.5 px-3 rounded-2xl bg-slate-50/80 dark:bg-white/[0.02] border border-slate-100 dark:border-white/5">
-                                <div className="flex items-center gap-2.5 min-w-0">
-                                    <div className="h-8 w-8 rounded-xl bg-blue-100 dark:bg-blue-500/20 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
-                                        <ShieldCheck size={15} />
-                                    </div>
-                                    <div className="min-w-0">
-                                        <p className="truncate text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">Compliance Review</p>
-                                        <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400 mt-0.5">Deadline: Oct 15, 2026</p>
-                                    </div>
+                                    return (
+                                        <div key={output.id} className="flex items-center justify-between gap-2 p-2.5 px-3 rounded-2xl bg-slate-50/80 dark:bg-white/[0.02] border border-slate-100 dark:border-white/5">
+                                            <div className="flex items-center gap-2.5 min-w-0">
+                                                <div className={`h-8 w-8 rounded-xl flex items-center justify-center shrink-0 ${iconStyles}`}>
+                                                    <FileText size={15} />
+                                                </div>
+                                                <div className="min-w-0">
+                                                    <p className="truncate text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">{output.title}</p>
+                                                    <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400 mt-0.5">
+                                                        Deadline: {output.due_date} · {output.complied}/{output.total} submitted
+                                                    </p>
+                                                </div>
+                                            </div>
+                                            <span className={`text-[11px] font-black px-2.5 py-0.5 rounded-full border shrink-0 ${badgeStyles}`}>
+                                                {output.status_label}
+                                            </span>
+                                        </div>
+                                    );
+                                })
+                            ) : (
+                                <div className="flex flex-col items-center justify-center text-center py-6 px-4 text-slate-400 dark:text-slate-500">
+                                    <FileText size={24} className="mb-2 opacity-50" />
+                                    <p className="text-xs font-bold text-slate-500 dark:text-slate-400">No requirements configured yet</p>
+                                    <p className="text-[11px] mt-0.5">Active college requirements will appear here automatically.</p>
                                 </div>
-                                <span className="text-[11px] font-black px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-600 dark:bg-blue-500/20 dark:text-blue-300 border border-blue-200/60 shrink-0">
-                                    In progress
-                                </span>
-                            </div>
+                            )}
                         </div>
                     </div>
 
@@ -2322,7 +2363,6 @@ function SlideFour({ data, isDark = false }: any) {
                             : 'bg-white border-slate-200/90 text-slate-900'
                             }`}
                     >
-                        {/* Gradient Header Banner */}
                         <div className="px-5 py-3.5 bg-gradient-to-r from-[#072445] via-[#0B3A67] to-[#581024] text-white flex items-center justify-between shrink-0 shadow-xs">
                             <div className="flex items-center gap-2.5">
                                 <div className="w-8 h-8 rounded-xl bg-white/15 flex items-center justify-center text-white shrink-0 border border-white/20 shadow-2xs">
@@ -2333,35 +2373,43 @@ function SlideFour({ data, isDark = false }: any) {
                         </div>
 
                         <div className="p-4 sm:p-5 flex-1 min-h-0 overflow-y-auto tv-scrollbar pr-1 flex flex-col justify-center gap-2.5">
-                            <div className="flex items-center justify-between gap-2 p-2.5 px-3 rounded-2xl bg-slate-50/80 dark:bg-white/[0.02] border border-slate-100 dark:border-white/5">
-                                <div className="flex items-center gap-2.5 min-w-0">
-                                    <div className="h-8 w-8 rounded-xl bg-emerald-100 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                                        <TrendingUp size={15} />
-                                    </div>
-                                    <div className="min-w-0">
-                                        <p className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white leading-tight">BSIT</p>
-                                        <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400 mt-0.5">Highest improvement rate</p>
-                                    </div>
-                                </div>
-                                <span className="text-[11px] font-black text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200/60 px-2.5 py-0.5 rounded-full flex items-center gap-0.5">
-                                    <ArrowUpRight size={12} /> 12%
-                                </span>
-                            </div>
+                            {weeklyHighlights.length > 0 ? (
+                                weeklyHighlights.map((hl: any) => {
+                                    const badgeCls = hl.tone === 'maroon'
+                                        ? 'text-[#8B1E3F] dark:text-rose-300 bg-[#8B1E3F]/10 dark:bg-[#8B1E3F]/20 border-[#8B1E3F]/20'
+                                        : hl.tone === 'blue'
+                                            ? 'text-blue-600 dark:text-blue-300 bg-blue-50 dark:bg-blue-500/15 border-blue-200/60'
+                                            : 'text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200/60';
+                                    const iconCls = hl.tone === 'maroon'
+                                        ? 'bg-[#8B1E3F]/10 dark:bg-[#8B1E3F]/25 text-[#8B1E3F] dark:text-rose-300'
+                                        : hl.tone === 'blue'
+                                            ? 'bg-blue-100 dark:bg-blue-500/20 text-blue-600 dark:text-blue-400'
+                                            : 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400';
 
-                            <div className="flex items-center justify-between gap-2 p-2.5 px-3 rounded-2xl bg-slate-50/80 dark:bg-white/[0.02] border border-slate-100 dark:border-white/5">
-                                <div className="flex items-center gap-2.5 min-w-0">
-                                    <div className="h-8 w-8 rounded-xl bg-[#8B1E3F]/10 dark:bg-[#8B1E3F]/25 text-[#8B1E3F] dark:text-rose-300 flex items-center justify-center shrink-0">
-                                        <Users size={15} />
-                                    </div>
-                                    <div className="min-w-0">
-                                        <p className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white leading-tight">4 faculty members</p>
-                                        <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400 mt-0.5">with zero overdue items</p>
-                                    </div>
+                                    return (
+                                        <div key={hl.id} className="flex items-center justify-between gap-2 p-2.5 px-3 rounded-2xl bg-slate-50/80 dark:bg-white/[0.02] border border-slate-100 dark:border-white/5">
+                                            <div className="flex items-center gap-2.5 min-w-0">
+                                                <div className={`h-8 w-8 rounded-xl flex items-center justify-center shrink-0 ${iconCls}`}>
+                                                    {hl.icon === 'users' ? <Users size={15} /> : hl.icon === 'award' ? <Award size={15} /> : <TrendingUp size={15} />}
+                                                </div>
+                                                <div className="min-w-0">
+                                                    <p className="truncate text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white leading-tight">{hl.title}</p>
+                                                    <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400 mt-0.5">{hl.subtitle}</p>
+                                                </div>
+                                            </div>
+                                            <span className={`text-[11px] font-black border px-2.5 py-0.5 rounded-full shrink-0 ${badgeCls}`}>
+                                                {hl.badge}
+                                            </span>
+                                        </div>
+                                    );
+                                })
+                            ) : (
+                                <div className="flex flex-col items-center justify-center text-center py-6 px-4 text-slate-400 dark:text-slate-500">
+                                    <Star size={24} className="mb-2 opacity-50" />
+                                    <p className="text-xs font-bold text-slate-500 dark:text-slate-400">No highlights recorded yet</p>
+                                    <p className="text-[11px] mt-0.5">Recognition highlights will appear once submissions or attendance are logged.</p>
                                 </div>
-                                <span className="text-[11px] font-black text-[#8B1E3F] dark:text-rose-300 bg-[#8B1E3F]/10 dark:bg-[#8B1E3F]/20 border border-[#8B1E3F]/20 px-2.5 py-0.5 rounded-full">
-                                    100%
-                                </span>
-                            </div>
+                            )}
                         </div>
                     </div>
                 </div>
