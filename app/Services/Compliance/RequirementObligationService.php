@@ -8,6 +8,7 @@ use App\Models\Course;
 use App\Models\CourseOffering;
 use App\Models\Faculty;
 use App\Models\FacultyLoadAssignment;
+use App\Models\FacultyLoadingPublication;
 use App\Models\FacultyTeachingAssignment;
 use App\Models\Requirement;
 use App\Models\RequirementSubmissionFile;
@@ -37,26 +38,287 @@ class RequirementObligationService
      */
     public function syncPolicy(Requirement $requirement, array $overrides = []): RequirementSubmissionPolicy
     {
+        $cfg = is_array($requirement->policy_config) ? $requirement->policy_config : [];
         $acceptedFormats = $overrides['accepted_formats']
             ?? array_values(array_filter(array_map('trim', explode(',', (string) ($requirement->required_file_types ?: 'pdf,docx')))));
+
+        $allowLate = array_key_exists('allow_late_submission', $overrides)
+            ? (bool) $overrides['allow_late_submission']
+            : (array_key_exists('allow_late_submissions', $cfg)
+                ? (bool) $cfg['allow_late_submissions']
+                : (($requirement->late_policy ?? 'allowed_with_flag') !== 'blocked'));
 
         return RequirementSubmissionPolicy::updateOrCreate(
             ['requirement_id' => $requirement->id],
             [
                 'submission_scope' => $requirement->submission_scope ?: Requirement::SCOPE_PER_FACULTY,
                 'requires_approval' => (bool) ($overrides['requires_approval'] ?? $requirement->requires_approval ?? true),
-                'allow_late_submission' => ($requirement->late_policy ?? 'allowed_with_flag') !== 'blocked',
-                'allow_multiple_files' => (bool) ($overrides['allow_multiple_files'] ?? $requirement->allow_multiple_files ?? false),
-                'allow_replace_before_approval' => (bool) ($overrides['allow_replace_before_approval'] ?? true),
-                'max_file_size_mb' => max(1, (int) ($overrides['max_file_size_mb'] ?? $requirement->max_file_size_mb ?? 10)),
+                'allow_late_submission' => $allowLate,
+                'allow_multiple_files' => (bool) ($overrides['allow_multiple_files'] ?? $cfg['allow_bulk_submissions'] ?? $requirement->allow_multiple_files ?? false),
+                'allow_replace_before_approval' => (bool) ($overrides['allow_replace_before_approval'] ?? $cfg['allow_revisions'] ?? true),
+                'max_file_size_mb' => max(1, (int) ($overrides['max_file_size_mb'] ?? $requirement->max_file_size_mb ?? 25)),
                 'accepted_formats' => $acceptedFormats,
                 'required_attachments' => $overrides['required_attachments'] ?? $requirement->required_attachments ?? [],
                 'grace_period_days' => max(0, (int) ($overrides['grace_period_days'] ?? $requirement->grace_period_days ?? 0)),
-                'auto_reconcile_loading' => (bool) ($overrides['auto_reconcile_loading'] ?? true),
+                'auto_reconcile_loading' => (bool) ($overrides['auto_reconcile_loading'] ?? $cfg['loading_sync_enabled'] ?? true),
                 'notify_on_assign' => (bool) ($overrides['notify_on_assign'] ?? true),
-                'notify_days_before_due' => (int) ($overrides['notify_days_before_due'] ?? 3),
+                'notify_days_before_due' => (int) ($overrides['notify_days_before_due'] ?? $cfg['notify_days_before_due'] ?? 3),
             ]
         );
+    }
+
+    /**
+     * Calculate a real-time, database-backed Publication Preview & Scope Simulator payload
+     * without mutating any records or sending notifications.
+     *
+     * @param  array<string, mixed>  $config
+     * @return array<string, mixed>
+     */
+    public function previewPublication(array $config, ?int $collegeId = null): array
+    {
+        $scope = (string) ($config['submission_scope'] ?? Requirement::SCOPE_PER_FACULTY);
+        if (! array_key_exists($scope, Requirement::SCOPE_LABELS)) {
+            $scope = Requirement::SCOPE_PER_FACULTY;
+        }
+
+        $academicPeriodId = ! empty($config['academic_period_id']) ? (int) $config['academic_period_id'] : null;
+        if (! $academicPeriodId && ! empty($config['academic_year']) && ! empty($config['semester'])) {
+            $normAy = preg_replace('/[\s–—-]+/', '', (string) $config['academic_year']);
+            $matched = AcademicPeriod::all()->first(function (AcademicPeriod $p) use ($normAy, $config): bool {
+                $pAy = preg_replace('/[\s–—-]+/', '', (string) $p->academic_year);
+
+                return $pAy === $normAy && strcasecmp((string) $p->semester, (string) $config['semester']) === 0;
+            });
+            $academicPeriodId = $matched?->id;
+        }
+        if (! $academicPeriodId) {
+            $academicPeriodId = AcademicPeriod::where('is_current', true)->value('id');
+        }
+
+        $applicablePrograms = is_array($config['applicable_programs'] ?? null)
+            ? array_values(array_filter(array_map('intval', $config['applicable_programs'])))
+            : [];
+        $targetFacultyIds = is_array($config['target_faculty_ids'] ?? null)
+            ? array_values(array_filter(array_map('intval', $config['target_faculty_ids'])))
+            : [];
+        $targetCourseIds = is_array($config['target_course_ids'] ?? null)
+            ? array_values(array_filter(array_map('intval', $config['target_course_ids'])))
+            : [];
+        $employmentClassifications = is_array($config['employment_classifications'] ?? null)
+            ? array_values(array_filter(array_map('trim', $config['employment_classifications'])))
+            : [];
+
+        $virtualRequirement = new Requirement([
+            'title' => (string) ($config['title'] ?? 'Untitled Requirement'),
+            'academic_period_id' => $academicPeriodId,
+            'academic_year' => (string) ($config['academic_year'] ?? ''),
+            'semester' => (string) ($config['semester'] ?? ''),
+            'submission_scope' => $scope,
+            'college_id' => $collegeId,
+            'program_id' => count($applicablePrograms) === 1 ? $applicablePrograms[0] : null,
+            'applicable_programs' => ! empty($applicablePrograms) ? $applicablePrograms : null,
+            'target_faculty_ids' => ! empty($targetFacultyIds) ? $targetFacultyIds : null,
+            'target_course_ids' => ! empty($targetCourseIds) ? $targetCourseIds : null,
+            'policy_config' => [
+                'employment_classifications' => $employmentClassifications,
+                'exclude_study_leave' => (bool) ($config['exclude_study_leave'] ?? true),
+            ],
+        ]);
+
+        $eligibleFaculties = $this->resolveEligibleFaculties($virtualRequirement);
+        $eligibleFacultyMap = $eligibleFaculties->keyBy('id');
+        $eligibleIds = $eligibleFaculties->pluck('id')->all();
+
+        $loadingRows = ! empty($eligibleIds)
+            ? $this->resolveLoadingRows($virtualRequirement, $eligibleIds)
+            : [];
+
+        // Check published/locked faculty loading status
+        $pubQuery = FacultyLoadingPublication::query()
+            ->when($academicPeriodId, fn ($q) => $q->where('academic_period_id', $academicPeriodId))
+            ->when($collegeId, fn ($q) => $q->where('college_id', $collegeId))
+            ->whereIn('status', ['Published', 'Locked', 'Locked for Scheduling', 'Finalized', 'published', 'locked'])
+            ->latest('published_at');
+
+        $publication = $pubQuery->first();
+        $hasPublishedLoading = $publication !== null || ! empty($loadingRows);
+        $loadingStatus = $publication?->status ?? (! empty($loadingRows) ? 'Active Loading Records' : 'No Published Loading');
+
+        // Build desired obligations for each scope so simulator + preview match exact publish behavior
+        $obligationsPerFaculty = $this->buildDesiredObligations($virtualRequirement, Requirement::SCOPE_PER_FACULTY);
+        $obligationsPerCourse = $this->buildDesiredObligations($virtualRequirement, Requirement::SCOPE_PER_COURSE);
+        $obligationsPerSection = $this->buildDesiredObligations($virtualRequirement, Requirement::SCOPE_PER_SECTION);
+        $desiredForSelectedScope = $this->buildDesiredObligations($virtualRequirement, $scope);
+
+        // Duplicate requirement check (same title + academic period + scope in college)
+        $titleTrim = trim((string) ($config['title'] ?? ''));
+        $existingDuplicate = $titleTrim !== ''
+            ? Requirement::query()
+                ->whereRaw('LOWER(title) = ?', [strtolower($titleTrim)])
+                ->where('submission_scope', $scope)
+                ->whereNotIn('status', ['Archived', 'archived'])
+                ->when($academicPeriodId, fn ($q) => $q->where('academic_period_id', $academicPeriodId))
+                ->when($collegeId, fn ($q) => $q->where('college_id', $collegeId))
+                ->first()
+            : null;
+
+        // Verify zero duplicate obligation keys inside desired set
+        $uniqueKeys = [];
+        $duplicateObligationCount = 0;
+        foreach ($desiredForSelectedScope as $spec) {
+            $k = $spec['faculty_id'].'|'.$spec['obligation_key'];
+            if (isset($uniqueKeys[$k])) {
+                $duplicateObligationCount++;
+            }
+            $uniqueKeys[$k] = true;
+        }
+
+        $isCourseOrSection = in_array($scope, [Requirement::SCOPE_PER_COURSE, Requirement::SCOPE_PER_SECTION], true);
+
+        $checks = [
+            [
+                'key' => 'published_loading',
+                'passed' => ! $isCourseOrSection || ($hasPublishedLoading && count($loadingRows) > 0),
+                'severity' => (! $isCourseOrSection || ($hasPublishedLoading && count($loadingRows) > 0)) ? 'ok' : 'warning',
+                'label' => $hasPublishedLoading && count($loadingRows) > 0
+                    ? 'Published loading available'
+                    : ($isCourseOrSection ? 'No published faculty loading found for selected period' : 'Faculty loading not required for this scope'),
+                'detail' => $publication
+                    ? "Source: {$publication->title} ({$publication->status})"
+                    : (count($loadingRows) > 0 ? count($loadingRows).' assigned course offering(s) detected' : 'Publish faculty loading first or switch to Per Faculty scope.'),
+            ],
+            [
+                'key' => 'eligible_recipients',
+                'passed' => $eligibleFaculties->count() > 0,
+                'severity' => $eligibleFaculties->count() > 0 ? 'ok' : 'error',
+                'label' => $eligibleFaculties->count() > 0
+                    ? 'Eligible recipients identified'
+                    : 'No eligible faculty recipients match the selected filters',
+                'detail' => $eligibleFaculties->count().' eligible faculty member(s) matched.',
+            ],
+            [
+                'key' => 'no_duplicates',
+                'passed' => $duplicateObligationCount === 0 && $existingDuplicate === null,
+                'severity' => ($duplicateObligationCount === 0 && $existingDuplicate === null) ? 'ok' : 'warning',
+                'label' => $existingDuplicate
+                    ? "Similar requirement \"{$existingDuplicate->title}\" already exists for this period"
+                    : 'No duplicate obligations detected',
+                'detail' => $existingDuplicate
+                    ? 'Review existing folder before publishing to avoid duplicate tracking.'
+                    : count($desiredForSelectedScope).' unique obligation key(s) verified.',
+            ],
+        ];
+
+        // Build live Scope Simulator using the eligible faculty member with the richest course load
+        $rowsByFaculty = collect($loadingRows)->groupBy('faculty_id');
+        $sampleFacultyId = $rowsByFaculty
+            ->sortByDesc(fn ($rows) => $rows->pluck('course_code')->unique()->count() * 10 + $rows->count())
+            ->keys()
+            ->first();
+
+        $simulatorOfferings = [];
+        $simulatorFacultyName = 'Sample Faculty Member';
+        $simulatorIsLive = false;
+
+        if ($sampleFacultyId && $rowsByFaculty->has($sampleFacultyId)) {
+            $fac = $eligibleFacultyMap->get($sampleFacultyId);
+            $simulatorFacultyName = $fac ? trim("{$fac->first_name} {$fac->last_name}") : 'Assigned Faculty';
+            $simulatorIsLive = true;
+            $simulatorOfferings = $rowsByFaculty->get($sampleFacultyId)
+                ->map(fn (array $r): array => [
+                    'course_code' => $r['course_code'],
+                    'course_title' => $r['course_title'],
+                    'section' => $r['section_name'] ?: 'General',
+                ])
+                ->values()
+                ->all();
+        } else {
+            // Illustrative fallback when no offerings exist yet for the chosen period
+            $simulatorOfferings = [
+                ['course_code' => 'ITEL 601', 'course_title' => 'Artificial Intelligence', 'section' => 'DIT 3A'],
+                ['course_code' => 'ITEL 601', 'course_title' => 'Artificial Intelligence', 'section' => 'DIT 3B'],
+                ['course_code' => 'ITEL 604', 'course_title' => 'Integrative Programming II', 'section' => 'BSIT 3A'],
+                ['course_code' => 'ISEL 601', 'course_title' => 'Data Analytics Programming', 'section' => 'BSIS 3A'],
+                ['course_code' => 'CS 612', 'course_title' => 'Computer Programming II', 'section' => 'BSCS 2A'],
+            ];
+        }
+
+        $shortTitle = trim((string) ($config['document_type'] ?: $config['title'] ?: 'Requirement'));
+        $simByCourse = collect($simulatorOfferings)
+            ->groupBy(fn (array $o): string => strtoupper($o['course_code']))
+            ->map(function ($group) use ($shortTitle): array {
+                $first = $group->first();
+                $sections = $group->pluck('section')->filter()->unique()->values()->all();
+
+                return [
+                    'obligation' => "{$shortTitle} — {$first['course_code']} {$first['course_title']}",
+                    'coverage' => implode(', ', $sections),
+                ];
+            })
+            ->values()
+            ->all();
+
+        $simBySection = collect($simulatorOfferings)
+            ->map(fn (array $o): array => [
+                'obligation' => "{$shortTitle} — {$o['course_code']} ({$o['section']})",
+                'coverage' => $o['section'],
+            ])
+            ->values()
+            ->all();
+
+        $simPerFaculty = [[
+            'obligation' => "{$shortTitle} — {$simulatorFacultyName}",
+            'coverage' => 'All assigned courses consolidated (1 submission)',
+        ]];
+
+        // Build first 15 real obligations for Step 4 expandable review list
+        $sampleObligations = collect($desiredForSelectedScope)
+            ->take(15)
+            ->map(function (array $spec) use ($eligibleFacultyMap): array {
+                $fac = $eligibleFacultyMap->get($spec['faculty_id']);
+
+                return [
+                    'faculty_name' => $fac ? trim("{$fac->first_name} {$fac->last_name}") : 'Faculty',
+                    'program_code' => $fac?->program?->code ?? 'General',
+                    'course_code' => $spec['course_code'],
+                    'course_title' => $spec['course_title'],
+                    'assigned_sections' => $spec['assigned_sections'] ?? [],
+                ];
+            })
+            ->values()
+            ->all();
+
+        return [
+            'eligible_faculty_count' => $eligibleFaculties->count(),
+            'distinct_course_assignments_count' => count($obligationsPerCourse),
+            'section_offerings_count' => count($obligationsPerSection),
+            'required_submissions_count' => count($desiredForSelectedScope),
+            'scope_counts' => [
+                'per_faculty' => count($obligationsPerFaculty),
+                'per_course' => count($obligationsPerCourse),
+                'per_section' => count($obligationsPerSection),
+                'custom' => count($desiredForSelectedScope),
+            ],
+            'has_published_loading' => $hasPublishedLoading,
+            'loading_status' => $loadingStatus,
+            'loading_source_label' => $publication
+                ? 'Published faculty loading'
+                : (count($loadingRows) > 0 ? 'Assigned course offerings' : 'No published loading'),
+            'checks' => $checks,
+            'sample_obligations' => $sampleObligations,
+            'simulator' => [
+                'faculty_name' => $simulatorFacultyName,
+                'is_live_data' => $simulatorIsLive,
+                'offerings' => $simulatorOfferings,
+                'distinct_courses_count' => count($simByCourse),
+                'sections_count' => count($simBySection),
+                'preview_by_scope' => [
+                    'per_faculty' => $simPerFaculty,
+                    'per_course' => $simByCourse,
+                    'per_section' => $simBySection,
+                ],
+            ],
+        ];
     }
 
     /**
@@ -418,32 +680,70 @@ class RequirementObligationService
     public function resolveEligibleFaculties(Requirement $requirement): Collection
     {
         $query = Faculty::with('program');
+        $cfg = is_array($requirement->policy_config) ? $requirement->policy_config : [];
+        $excludeStudyLeave = (bool) ($cfg['exclude_study_leave'] ?? true);
+        $employmentFilters = is_array($cfg['employment_classifications'] ?? null)
+            ? array_values(array_filter(array_map('strtolower', array_map('trim', $cfg['employment_classifications']))))
+            : [];
 
         $targetFacultyIds = is_array($requirement->target_faculty_ids)
             ? array_values(array_filter(array_map('intval', $requirement->target_faculty_ids)))
             : [];
 
         if (! empty($targetFacultyIds)) {
-            return $query->whereIn('id', $targetFacultyIds)->get();
+            $faculties = $query->whereIn('id', $targetFacultyIds)->get();
+        } else {
+            $applicablePrograms = is_array($requirement->applicable_programs)
+                ? array_values(array_filter(array_map('intval', $requirement->applicable_programs)))
+                : [];
+
+            if (! empty($applicablePrograms)) {
+                $faculties = $query->whereIn('program_id', $applicablePrograms)->get();
+            } elseif ($requirement->program_id) {
+                $faculties = $query->where('program_id', $requirement->program_id)->get();
+            } elseif ($requirement->college_id) {
+                $faculties = $query->whereHas('program', fn ($pq) => $pq->where('college_id', $requirement->college_id))->get();
+            } else {
+                $faculties = $query->get();
+            }
         }
 
-        $applicablePrograms = is_array($requirement->applicable_programs)
-            ? array_values(array_filter(array_map('intval', $requirement->applicable_programs)))
-            : [];
+        return $faculties->filter(function (Faculty $f) use ($excludeStudyLeave, $employmentFilters): bool {
+            $status = strtolower(trim((string) ($f->status ?? 'active')));
+            if ($status !== '' && ! in_array($status, ['active'], true)) {
+                if ($excludeStudyLeave || str_contains($status, 'inactive') || str_contains($status, 'resigned') || str_contains($status, 'retired')) {
+                    return false;
+                }
+            }
 
-        if (! empty($applicablePrograms)) {
-            return $query->whereIn('program_id', $applicablePrograms)->get();
-        }
+            $empCombined = strtolower(trim(implode(' ', array_filter([
+                (string) ($f->employment_type ?? ''),
+                (string) ($f->appointment_status ?? ''),
+                (string) ($f->status ?? ''),
+            ]))));
 
-        if ($requirement->program_id) {
-            return $query->where('program_id', $requirement->program_id)->get();
-        }
+            if ($excludeStudyLeave) {
+                if (str_contains($empCombined, 'study leave') || str_contains($empCombined, 'on leave')) {
+                    return false;
+                }
+            }
 
-        if ($requirement->college_id) {
-            return $query->whereHas('program', fn ($pq) => $pq->where('college_id', $requirement->college_id))->get();
-        }
+            if (! empty($employmentFilters)) {
+                $empValue = $empCombined !== '' ? $empCombined : 'regular';
+                $matched = false;
+                foreach ($employmentFilters as $filter) {
+                    if ($empValue === $filter || str_contains($empValue, $filter) || ($filter === 'permanent' && str_contains($empValue, 'regular'))) {
+                        $matched = true;
+                        break;
+                    }
+                }
+                if (! $matched) {
+                    return false;
+                }
+            }
 
-        return $query->get();
+            return true;
+        })->values();
     }
 
     /**

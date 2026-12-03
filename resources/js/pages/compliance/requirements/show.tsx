@@ -771,6 +771,18 @@ export default function RequirementFolderShow({
 
                             {/* Clean Executive Action Bar Right */}
                             <div className="flex flex-wrap items-center gap-2.5">
+                                {requirement.status === 'Draft' && (
+                                    <Button
+                                        type="button"
+                                        className="h-9.5 bg-gradient-to-r from-[#0B3A67] to-[#7B1113] hover:opacity-95 text-white text-xs font-bold px-4 rounded-xl shadow-sm cursor-pointer"
+                                        onClick={() =>
+                                            router.post(`/compliance/requirements/${requirement.id}/publish`, {}, { preserveScroll: true })
+                                        }
+                                    >
+                                        <Send className="w-3.5 h-3.5 mr-1.5" />
+                                        Publish Draft &amp; Notify
+                                    </Button>
+                                )}
                                 {isCourseScoped && (
                                     <Button
                                         type="button"

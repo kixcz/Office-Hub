@@ -53,7 +53,7 @@ class ComplianceService
             ->where(function ($q) {
                 $q->whereNull('status')->orWhereIn('status', ['Active', 'active']);
             })
-            ->select(['id', 'program_id', 'employment_status', 'status'])
+            ->select(['id', 'program_id', 'employment_type', 'appointment_status', 'status'])
             ->get();
 
         if ($requirements->isEmpty() || $faculties->isEmpty()) {
@@ -62,12 +62,16 @@ class ComplianceService
             return;
         }
 
-        // Delegate non-per_faculty (course/section/custom) requirements to RequirementObligationService
+        // Delegate non-per_faculty (course/section/custom) or filtered requirements to RequirementObligationService
         $obligationService = app(RequirementObligationService::class);
         $perFacultyRequirements = collect();
         foreach ($requirements as $requirement) {
             $scope = $requirement->submission_scope ?: Requirement::SCOPE_PER_FACULTY;
-            if ($scope !== Requirement::SCOPE_PER_FACULTY) {
+            $hasCustomFilters = ! empty($requirement->target_faculty_ids)
+                || ! empty($requirement->policy_config['employment_classifications'] ?? [])
+                || array_key_exists('exclude_study_leave', is_array($requirement->policy_config) ? $requirement->policy_config : []);
+
+            if ($scope !== Requirement::SCOPE_PER_FACULTY || $hasCustomFilters) {
                 $obligationService->syncObligationsForRequirement($requirement, false);
             } else {
                 $perFacultyRequirements->push($requirement);

@@ -332,7 +332,7 @@ class RequirementController extends Controller
                 'faculty_name' => "{$fac->first_name} {$fac->last_name}",
                 'faculty_email' => $fac->email,
                 'academic_rank' => $fac->academic_rank ?: 'Faculty',
-                'employment_status' => $fac->employment_status ?: 'Regular',
+                'employment_status' => $fac->employment_type ?: ($fac->appointment_status ?: 'Regular'),
                 'program_code' => $fac->program ? $fac->program->code : 'General',
                 'program_name' => $fac->program ? $fac->program->name : '',
                 'avatar_url' => $fac->photo_url,
@@ -1044,7 +1044,7 @@ class RequirementController extends Controller
                 'faculty_name' => $sub->faculty ? "{$sub->faculty->first_name} {$sub->faculty->last_name}" : 'Unknown',
                 'faculty_email' => $sub->faculty ? $sub->faculty->email : '',
                 'academic_rank' => $sub->faculty?->academic_rank ?: 'Faculty',
-                'employment_status' => $sub->faculty?->employment_status ?: 'Regular',
+                'employment_status' => $sub->faculty?->employment_type ?: ($sub->faculty?->appointment_status ?: 'Regular'),
                 'avatar_url' => $sub->faculty ? $sub->faculty->photo_url : null,
                 'program_code' => $sub->faculty && $sub->faculty->program ? $sub->faculty->program->code : 'General',
                 'course_code' => $sub->course_code,
@@ -1245,6 +1245,57 @@ class RequirementController extends Controller
         ]);
     }
 
+    /**
+     * Real-time database-backed publication preview & scope simulator for the 4-step Create Requirement Wizard.
+     */
+    public function previewPublication(Request $request, RequirementObligationService $obligationService): JsonResponse
+    {
+        $user = $request->user();
+        $isInstitutionSuperAdmin = $user?->isInstitutionSuperAdmin() ?? false;
+        $portalService = app(PortalContextService::class);
+        $activeAssignment = $user ? $portalService->getActiveAssignment($user, $request) : null;
+        $activeScopeType = strtolower($activeAssignment['scope_type'] ?? '');
+        $activeScopeId = $activeAssignment['scope_id'] ?? null;
+
+        $targetCollegeId = null;
+        if ($activeScopeType === 'college' && $activeScopeId) {
+            $targetCollegeId = (int) $activeScopeId;
+        } elseif ($activeScopeType === 'program' && $activeScopeId) {
+            $targetCollegeId = Program::find($activeScopeId)?->college_id;
+        } elseif (! $isInstitutionSuperAdmin) {
+            $targetCollegeId = $user?->resolveActiveCollege()?->id;
+        }
+
+        $preview = $obligationService->previewPublication($request->all(), $targetCollegeId);
+
+        return response()->json($preview);
+    }
+
+    /**
+     * Publish an existing Draft requirement, generating submission obligations transactionally and notifying eligible faculty.
+     */
+    public function publish(Requirement $requirement, RequirementObligationService $obligationService): RedirectResponse
+    {
+        $cfg = is_array($requirement->policy_config) ? $requirement->policy_config : [];
+        $cfg['published_at'] = now()->toDateTimeString();
+
+        $requirement->update([
+            'status' => 'Open',
+            'policy_config' => $cfg,
+        ]);
+
+        $obligationService->syncPolicy($requirement);
+        $stats = $obligationService->syncObligationsForRequirement($requirement, true);
+
+        ComplianceService::flushSyncCache();
+        TvDisplayController::bustCache();
+
+        return redirect()->back()->with(
+            'success',
+            "Requirement \"{$requirement->title}\" published — {$stats['created']} submission obligations generated and eligible faculty notified."
+        );
+    }
+
     public function store(Request $request, RequirementObligationService $obligationService): RedirectResponse
     {
         $validated = $request->validate([
@@ -1255,15 +1306,27 @@ class RequirementController extends Controller
             'academic_period_id' => 'nullable|integer|exists:academic_periods,id',
             'academic_year' => 'required|string|max:255',
             'semester' => 'required|string|max:255',
-            'exam_period' => 'nullable|string|in:Prelim,Midterm,Final,Whole Semester',
+            'exam_period' => 'nullable|string|max:80',
             'submission_scope' => 'nullable|string|in:per_faculty,per_course,per_section,custom',
+            'classification' => 'nullable|string|in:mandatory,optional',
             'due_date' => 'required|date',
             'open_date' => 'nullable|date',
             'grace_period_days' => 'nullable|integer|min:0',
             'required_file_types' => 'nullable|string|max:255',
             'max_file_size_mb' => 'nullable|integer|min:1|max:200',
             'allow_multiple_files' => 'nullable|boolean',
+            'allow_late_submissions' => 'nullable|boolean',
+            'allow_revisions' => 'nullable|boolean',
+            'allow_bulk_submissions' => 'nullable|boolean',
+            'automated_reminders' => 'nullable|boolean',
+            'notify_days_before_due' => 'nullable|integer|min:0|max:30',
+            'loading_sync_enabled' => 'nullable|boolean',
             'requires_approval' => 'nullable|boolean',
+            'approval_workflow' => 'nullable|string|in:none,single_program_head,single_dean,sequential_ph_then_dean,custom',
+            'employment_classifications' => 'nullable|array',
+            'employment_classifications.*' => 'string|max:60',
+            'exclude_study_leave' => 'nullable|boolean',
+            'publish_action' => 'nullable|string|in:draft,publish',
             'required_attachments' => 'nullable|array',
             'required_attachments.*' => 'string|max:120',
             'submission_instructions' => 'nullable|string',
@@ -1351,7 +1414,49 @@ class RequirementController extends Controller
             $qmsRevision = $qmsDoc?->currentRevision?->revision_number;
         }
 
-        unset($validated['template_file']);
+        $publishAction = (string) ($validated['publish_action'] ?? 'publish');
+        $isDraft = $publishAction === 'draft' || strcasecmp((string) ($validated['status'] ?? ''), 'Draft') === 0;
+
+        $allowLate = array_key_exists('allow_late_submissions', $validated)
+            ? (bool) $validated['allow_late_submissions']
+            : (($validated['late_policy'] ?? 'allowed_with_flag') !== 'blocked');
+        $requiresApproval = array_key_exists('requires_approval', $validated)
+            ? (bool) $validated['requires_approval']
+            : true;
+        $approvalWorkflow = $validated['approval_workflow'] ?? ($requiresApproval ? 'single_program_head' : 'none');
+
+        $policyConfig = [
+            'classification' => $validated['classification'] ?? 'mandatory',
+            'employment_classifications' => ! empty($validated['employment_classifications'])
+                ? array_values(array_filter(array_map('trim', $validated['employment_classifications'])))
+                : [],
+            'exclude_study_leave' => array_key_exists('exclude_study_leave', $validated)
+                ? (bool) $validated['exclude_study_leave']
+                : true,
+            'allow_late_submissions' => $allowLate,
+            'allow_revisions' => array_key_exists('allow_revisions', $validated) ? (bool) $validated['allow_revisions'] : true,
+            'allow_bulk_submissions' => array_key_exists('allow_bulk_submissions', $validated) ? (bool) $validated['allow_bulk_submissions'] : true,
+            'automated_reminders' => array_key_exists('automated_reminders', $validated) ? (bool) $validated['automated_reminders'] : true,
+            'notify_days_before_due' => (int) ($validated['notify_days_before_due'] ?? 3),
+            'loading_sync_enabled' => array_key_exists('loading_sync_enabled', $validated) ? (bool) $validated['loading_sync_enabled'] : true,
+            'approval_workflow' => $approvalWorkflow,
+            'published_at' => $isDraft ? null : now()->toDateTimeString(),
+        ];
+
+        unset(
+            $validated['template_file'],
+            $validated['classification'],
+            $validated['employment_classifications'],
+            $validated['exclude_study_leave'],
+            $validated['allow_late_submissions'],
+            $validated['allow_revisions'],
+            $validated['allow_bulk_submissions'],
+            $validated['automated_reminders'],
+            $validated['notify_days_before_due'],
+            $validated['loading_sync_enabled'],
+            $validated['approval_workflow'],
+            $validated['publish_action']
+        );
 
         $validated['program_id'] = $programId;
         $validated['applicable_programs'] = ! empty($applicablePrograms) ? $applicablePrograms : null;
@@ -1359,9 +1464,10 @@ class RequirementController extends Controller
         $validated['academic_period_id'] = $academicPeriodId;
         $validated['submission_scope'] = $validated['submission_scope'] ?? Requirement::SCOPE_PER_FACULTY;
         $validated['max_file_size_mb'] = (int) ($validated['max_file_size_mb'] ?? 25);
-        $validated['requires_approval'] = array_key_exists('requires_approval', $validated)
-            ? (bool) $validated['requires_approval']
-            : true;
+        $validated['requires_approval'] = $requiresApproval;
+        $validated['late_policy'] = $allowLate ? 'allowed_with_flag' : 'blocked';
+        $validated['allow_multiple_files'] = $policyConfig['allow_bulk_submissions'];
+        $validated['policy_config'] = $policyConfig;
         $validated['required_attachments'] = ! empty($validated['required_attachments'])
             ? array_values(array_filter(array_map('trim', $validated['required_attachments'])))
             : null;
@@ -1376,13 +1482,20 @@ class RequirementController extends Controller
         $validated['qms_revision_number'] = $qmsRevision;
         $validated['reviewer_id'] = $validated['reviewer_id'] ?? (Auth::id() ?: 1);
         $validated['approver_id'] = $validated['approver_id'] ?? $validated['reviewer_id'];
-        $validated['status'] = $validated['status'] ?? 'Open';
+        $validated['status'] = $isDraft ? 'Draft' : ($validated['status'] ?? 'Open');
         $validated['category'] = $validated['category'] ?? 'Teaching and Learning Requirements';
-        $validated['health_indicator'] = 'On Track';
+        $validated['health_indicator'] = $isDraft ? 'Draft' : 'On Track';
 
         $requirement = Requirement::create($validated);
-
         $obligationService->syncPolicy($requirement);
+
+        if ($isDraft) {
+            return redirect()->back()->with(
+                'success',
+                "Requirement \"{$requirement->title}\" saved as Draft. No submission obligations or faculty notifications were generated yet."
+            );
+        }
+
         $stats = $obligationService->syncObligationsForRequirement($requirement, true);
 
         ComplianceService::flushSyncCache();
@@ -1392,7 +1505,7 @@ class RequirementController extends Controller
 
         return redirect()->back()->with(
             'success',
-            "Requirement Folder created ({$scopeLabel}) — {$stats['created']} submission obligations generated."
+            "Requirement published ({$scopeLabel}) — {$stats['created']} independent submission obligations generated and eligible faculty notified."
         );
     }
 

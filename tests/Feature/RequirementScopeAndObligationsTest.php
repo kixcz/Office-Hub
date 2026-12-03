@@ -414,3 +414,95 @@ test('loading changes reconcile obligations without deleting historical submissi
     expect(SubmissionExemption::where('submission_id', $ob1->id)->count())->toBe(1);
     expect(Submission::where('requirement_id', $requirement->id)->where('course_code', 'IT 403')->exists())->toBeTrue();
 });
+
+test('wizard preview-publication calculates live DB obligations and draft save does not create obligations until published', function () {
+    [$admin, $assignment, $college, $program, $period, $faculty, $facultyUser] = makeScopeTestContext();
+
+    // Add a second faculty on Study Leave so exclude_study_leave filter is verified
+    Faculty::create([
+        'faculty_id' => 'CIDS-2026-002',
+        'first_name' => 'Study',
+        'last_name' => 'Leave',
+        'email' => 'study.leave@dssc.edu.ph',
+        'program_id' => $program->id,
+        'employment_type' => 'Study Leave',
+        'appointment_status' => 'Study Leave',
+        'status' => 'Active',
+    ]);
+
+    $secA = Section::create(['academic_period_id' => $period->id, 'program_id' => $program->id, 'code' => 'DIT 3A', 'year_level' => 3]);
+    $secB = Section::create(['academic_period_id' => $period->id, 'program_id' => $program->id, 'code' => 'DIT 3B', 'year_level' => 3]);
+    $course1 = Course::create(['code' => 'ITEL 601', 'title' => 'Artificial Intelligence', 'units' => 3, 'program_id' => $program->id]);
+    $course2 = Course::create(['code' => 'ITEL 604', 'title' => 'Integrative Programming II', 'units' => 3, 'program_id' => $program->id]);
+
+    makeTestOffering($period, $program, $course1, $secA, $faculty);
+    makeTestOffering($period, $program, $course1, $secB, $faculty);
+    makeTestOffering($period, $program, $course2, $secA, $faculty);
+
+    // 1. Live Publication Preview endpoint returns exact DB-calculated counts & simulator
+    $preview = $this->actingAs($admin)
+        ->withSession(['active_assignment_id' => $assignment->id])
+        ->postJson(route('compliance.requirements.preview-publication'), [
+            'title' => 'Final Table of Specifications',
+            'document_type' => 'TOS',
+            'academic_period_id' => $period->id,
+            'academic_year' => $period->academic_year,
+            'semester' => $period->semester,
+            'submission_scope' => Requirement::SCOPE_PER_COURSE,
+            'exclude_study_leave' => true,
+        ])
+        ->assertOk();
+
+    expect($preview->json('eligible_faculty_count'))->toBe(1)
+        ->and($preview->json('distinct_course_assignments_count'))->toBe(2)
+        ->and($preview->json('section_offerings_count'))->toBe(3)
+        ->and($preview->json('required_submissions_count'))->toBe(2)
+        ->and($preview->json('has_published_loading'))->toBeTrue()
+        ->and($preview->json('simulator.is_live_data'))->toBeTrue()
+        ->and($preview->json('simulator.distinct_courses_count'))->toBe(2);
+
+    // Ensure preview created zero database records
+    expect(Requirement::count())->toBe(0);
+    expect(Submission::count())->toBe(0);
+
+    // 2. Save as Draft: creates requirement & policy, but ZERO obligations and ZERO notifications
+    $this->actingAs($admin)
+        ->withSession(['active_assignment_id' => $assignment->id])
+        ->post(route('compliance.requirements.store'), [
+            'title' => 'Final Table of Specifications',
+            'document_type' => 'TOS',
+            'category' => 'Teaching and Learning Requirements',
+            'academic_period_id' => $period->id,
+            'academic_year' => $period->academic_year,
+            'semester' => $period->semester,
+            'exam_period' => 'Final',
+            'submission_scope' => Requirement::SCOPE_PER_COURSE,
+            'classification' => 'mandatory',
+            'due_date' => now()->addDays(10)->toDateTimeString(),
+            'exclude_study_leave' => true,
+            'allow_late_submissions' => true,
+            'allow_revisions' => true,
+            'allow_bulk_submissions' => true,
+            'requires_approval' => true,
+            'approval_workflow' => 'sequential_ph_then_dean',
+            'publish_action' => 'draft',
+        ])
+        ->assertRedirect();
+
+    $draft = Requirement::where('title', 'Final Table of Specifications')->firstOrFail();
+    expect($draft->status)->toBe('Draft')
+        ->and($draft->policy_config['classification'])->toBe('mandatory')
+        ->and($draft->policy_config['approval_workflow'])->toBe('sequential_ph_then_dean')
+        ->and(Submission::where('requirement_id', $draft->id)->count())->toBe(0)
+        ->and($facultyUser->fresh()->notifications)->toHaveCount(0);
+
+    // 3. Explicit Publish triggers obligation generation & 1 consolidated notification
+    $this->actingAs($admin)
+        ->withSession(['active_assignment_id' => $assignment->id])
+        ->post(route('compliance.requirements.publish', $draft))
+        ->assertRedirect();
+
+    expect($draft->fresh()->status)->toBe('Open')
+        ->and(Submission::where('requirement_id', $draft->id)->count())->toBe(2)
+        ->and($facultyUser->fresh()->notifications)->toHaveCount(1);
+});

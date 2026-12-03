@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { DeleteConfirmDialog } from '@/components/delete-confirm-dialog';
+import { CreateRequirementWizardModal } from '@/components/compliance/create-requirement-wizard-modal';
 import { RequirementExportModal } from '@/components/compliance/requirement-export-modal';
 import {
     Dialog,
@@ -2046,6 +2047,19 @@ export default function ComplianceManagementIndex({
                                                     </td>
                                                     <td className="py-3.5 px-4 text-right">
                                                         <div className="flex items-center justify-end gap-1.5">
+                                                            {folder.status === 'Draft' && (
+                                                                <Button
+                                                                    type="button"
+                                                                    size="sm"
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        router.post(`/compliance/requirements/${folder.id}/publish`, {}, { preserveScroll: true });
+                                                                    }}
+                                                                    className="h-7 px-2.5 text-[11px] font-bold bg-gradient-to-r from-[#0B3A67] to-[#7B1113] text-white hover:opacity-95 cursor-pointer"
+                                                                >
+                                                                    Publish Draft
+                                                                </Button>
+                                                            )}
                                                             <Button
                                                                 type="button"
                                                                 variant="outline"
@@ -2117,411 +2131,16 @@ export default function ComplianceManagementIndex({
                     </div>
                 )}
 
-                {/* Create Requirement Folder Modal */}
-                <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
-                    <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto bg-white dark:bg-zinc-900 rounded-3xl p-6">
-                        <DialogHeader>
-                            <DialogTitle className="text-xl font-black text-zinc-900 dark:text-zinc-50 flex items-center gap-2">
-                                <FolderPlus className="w-5 h-5 text-[#0B3A67]" />
-                                Create Requirement Folder
-                            </DialogTitle>
-                            <DialogDescription className="text-xs text-zinc-500">
-                                Configure submission scope (per faculty, per distinct course, per section, or custom), academic &amp; exam period, ISO document control, templates, and reviewers.
-                            </DialogDescription>
-                        </DialogHeader>
-
-                        <form onSubmit={handleCreateSubmit} className="flex flex-col gap-4 mt-2">
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                <div className="flex flex-col gap-1.5">
-                                    <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                        Requirement Title *
-                                    </Label>
-                                    <Input
-                                        placeholder="e.g. Midterm TOS, Midterm TQ, Course Syllabus"
-                                        value={data.title}
-                                        onChange={(e) => setData('title', e.target.value)}
-                                        required
-                                        className="rounded-xl text-xs"
-                                    />
-                                </div>
-
-                                <div className="flex flex-col gap-1.5">
-                                    <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                        Document / Short Code *
-                                    </Label>
-                                    <Input
-                                        placeholder="e.g. TOS, TQ, SYLLABUS, IPCR"
-                                        value={data.document_type}
-                                        onChange={(e) => setData('document_type', e.target.value)}
-                                        required
-                                        className="rounded-xl text-xs"
-                                    />
-                                </div>
-                            </div>
-
-                            {/* Submission Scope + Examination Period + Academic Period */}
-                            <div className="p-3.5 rounded-2xl border border-[#0B3A67]/20 bg-gradient-to-r from-[#0B3A67]/5 to-[#7B1113]/5 flex flex-col gap-3">
-                                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                                    <div className="flex flex-col gap-1.5">
-                                        <Label className="text-xs font-black text-[#0B3A67] dark:text-blue-300">
-                                            Submission Scope *
-                                        </Label>
-                                        <select
-                                            value={data.submission_scope}
-                                            onChange={(e) => setData('submission_scope', e.target.value)}
-                                            className="bg-white dark:bg-zinc-800 border border-[#0B3A67]/30 rounded-xl px-3 py-2 text-xs font-bold text-zinc-800 dark:text-zinc-100 focus:outline-none"
-                                        >
-                                            <option value="per_faculty">Per Faculty (1 submission)</option>
-                                            <option value="per_course">Per Distinct Course Handled</option>
-                                            <option value="per_section">Per Course Section</option>
-                                            <option value="custom">Custom Assigned</option>
-                                        </select>
-                                    </div>
-
-                                    <div className="flex flex-col gap-1.5">
-                                        <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                            Academic Period
-                                        </Label>
-                                        <select
-                                            value={data.academic_period_id}
-                                            onChange={(e) => {
-                                                const pid = e.target.value;
-                                                const match = academicPeriods.find((p) => String(p.id) === pid);
-                                                setData((prev) => ({
-                                                    ...prev,
-                                                    academic_period_id: pid,
-                                                    academic_year: match?.academic_year || prev.academic_year,
-                                                    semester: match?.semester || prev.semester,
-                                                }));
-                                            }}
-                                            className="bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-semibold focus:outline-none"
-                                        >
-                                            {academicPeriods.map((ap) => (
-                                                <option key={ap.id} value={String(ap.id)}>
-                                                    {ap.academic_year} · {ap.semester}
-                                                </option>
-                                            ))}
-                                        </select>
-                                    </div>
-
-                                    <div className="flex flex-col gap-1.5">
-                                        <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                            Examination Period
-                                        </Label>
-                                        <select
-                                            value={data.exam_period}
-                                            onChange={(e) => setData('exam_period', e.target.value)}
-                                            className="bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-semibold focus:outline-none"
-                                        >
-                                            <option value="Whole Semester">Whole Semester</option>
-                                            <option value="Prelim">Prelim</option>
-                                            <option value="Midterm">Midterm</option>
-                                            <option value="Final">Final</option>
-                                        </select>
-                                    </div>
-                                </div>
-                                <p className="text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
-                                    {data.submission_scope === 'per_course' &&
-                                        'Automatically pulls finalized/published faculty loading and generates 1 independent submission obligation per distinct course handled (multiple sections of the same course consolidate into 1 obligation).'}
-                                    {data.submission_scope === 'per_section' &&
-                                        'Generates 1 independent submission obligation per course-section offering from published faculty loading.'}
-                                    {data.submission_scope === 'custom' &&
-                                        'Generates submission obligations only for the explicitly selected target faculty below.'}
-                                    {data.submission_scope === 'per_faculty' &&
-                                        'Standard single-submission requirement: generates 1 obligation per eligible faculty member.'}
-                                </p>
-                            </div>
-
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                <div className="flex flex-col gap-1.5">
-                                    <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                        Category *
-                                    </Label>
-                                    <select
-                                        value={data.category}
-                                        onChange={(e) => setData('category', e.target.value)}
-                                        className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-medium focus:outline-none"
-                                    >
-                                        <option value="Teaching and Learning Requirements">Teaching and Learning Requirements</option>
-                                        <option value="Workload and Assignments">Workload and Assignments</option>
-                                        <option value="Course Documents">Course Documents</option>
-                                        <option value="Grading and Assessment">Grading and Assessment</option>
-                                        <option value="Performance Evaluation">Performance Evaluation</option>
-                                        <option value="Research and Extension">Research and Extension</option>
-                                    </select>
-                                </div>
-
-                                <div className="flex flex-col gap-1.5">
-                                    <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                        ISO / Controlled Document Link (Optional)
-                                    </Label>
-                                    <select
-                                        value={data.qms_document_id}
-                                        onChange={(e) => setData('qms_document_id', e.target.value)}
-                                        className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-medium focus:outline-none"
-                                    >
-                                        <option value="">None (No ISO control code)</option>
-                                        {qmsDocuments.map((doc) => (
-                                            <option key={doc.id} value={String(doc.id)}>
-                                                {doc.document_code} ({doc.revision_number}) — {doc.title}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
-                            </div>
-
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                <div className="flex flex-col gap-1.5">
-                                    <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                        Description
-                                    </Label>
-                                    <textarea
-                                        rows={2}
-                                        placeholder="Short requirement summary..."
-                                        value={data.description}
-                                        onChange={(e) => setData('description', e.target.value)}
-                                        className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-medium focus:outline-none"
-                                    />
-                                </div>
-                                <div className="flex flex-col gap-1.5">
-                                    <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                        Submission Instructions
-                                    </Label>
-                                    <textarea
-                                        rows={2}
-                                        placeholder="Detailed faculty submission guidelines, formatting notes..."
-                                        value={data.submission_instructions}
-                                        onChange={(e) => setData('submission_instructions', e.target.value)}
-                                        className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-medium focus:outline-none"
-                                    />
-                                </div>
-                            </div>
-
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                <div className="flex flex-col gap-1.5">
-                                    <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                        Applicable Programs (Multiple Select)
-                                    </Label>
-                                    <div className="p-2.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50/70 dark:bg-zinc-800/60 flex flex-col gap-2 max-h-36 overflow-y-auto">
-                                        <div className="flex items-center gap-2 pb-1.5 border-b border-zinc-200/80 dark:border-zinc-700">
-                                            <input
-                                                type="checkbox"
-                                                id="create_prog_all"
-                                                checked={data.applicable_programs.length === 0}
-                                                onChange={(e) => {
-                                                    if (e.target.checked) {
-                                                        setData((prev) => ({ ...prev, applicable_programs: [], program_id: 'all' }));
-                                                    }
-                                                }}
-                                                className="rounded border-zinc-300 text-[#0B3A67] h-3.5 w-3.5"
-                                            />
-                                            <label htmlFor="create_prog_all" className="text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer select-none">
-                                                All College Programs
-                                            </label>
-                                        </div>
-                                        {programs.map((p) => {
-                                            const isChecked = data.applicable_programs.includes(p.id);
-                                            return (
-                                                <div key={p.id} className="flex items-center gap-2">
-                                                    <input
-                                                        type="checkbox"
-                                                        id={`create_prog_${p.id}`}
-                                                        checked={isChecked}
-                                                        onChange={() => {
-                                                            const next = isChecked
-                                                                ? data.applicable_programs.filter((id) => id !== p.id)
-                                                                : [...data.applicable_programs, p.id];
-                                                            setData((prev) => ({
-                                                                ...prev,
-                                                                applicable_programs: next,
-                                                                program_id: next.length === 1 ? String(next[0]) : 'all',
-                                                            }));
-                                                        }}
-                                                        className="rounded border-zinc-300 text-[#0B3A67] h-3.5 w-3.5"
-                                                    />
-                                                    <label htmlFor={`create_prog_${p.id}`} className="text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer select-none flex items-center justify-between w-full">
-                                                        <span className="font-bold">{p.code}</span>
-                                                        <span className="text-[10px] text-zinc-400 truncate max-w-[150px]">{p.name}</span>
-                                                    </label>
-                                                </div>
-                                            );
-                                        })}
-                                    </div>
-                                </div>
-
-                                <div className="flex flex-col gap-3">
-                                    <div className="flex flex-col gap-1.5">
-                                        <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                            Designated Reviewer / Approver
-                                        </Label>
-                                        <select
-                                            value={data.approver_id}
-                                            onChange={(e) => setData((prev) => ({ ...prev, approver_id: e.target.value, reviewer_id: e.target.value }))}
-                                            className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-medium focus:outline-none"
-                                        >
-                                            <option value="">Default (Current Admin)</option>
-                                            {reviewers.map((rev) => (
-                                                <option key={rev.id} value={String(rev.id)}>
-                                                    {rev.name} ({rev.email})
-                                                </option>
-                                            ))}
-                                        </select>
-                                    </div>
-
-                                    <div className="flex flex-col gap-1.5">
-                                        <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                            Downloadable Template File (Optional)
-                                        </Label>
-                                        <input
-                                            type="file"
-                                            onChange={(e) => setData('template_file', e.target.files?.[0] ?? null)}
-                                            className="text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-[#0B3A67]/10 file:text-[#0B3A67] hover:file:bg-[#0B3A67]/20"
-                                        />
-                                    </div>
-
-                                    <label className="flex items-center gap-2 text-xs font-bold text-zinc-700 dark:text-zinc-300 cursor-pointer select-none">
-                                        <input
-                                            type="checkbox"
-                                            checked={data.requires_approval}
-                                            onChange={(e) => setData('requires_approval', e.target.checked)}
-                                            className="rounded border-zinc-300 text-[#0B3A67] h-4 w-4"
-                                        />
-                                        Require formal reviewer approval for full compliance
-                                    </label>
-                                </div>
-                            </div>
-
-                            {data.submission_scope === 'custom' && (
-                                <div className="flex flex-col gap-1.5">
-                                    <Label className="text-xs font-bold text-[#7B1113]">
-                                        Select Target Faculty ({data.target_faculty_ids.length} selected)
-                                    </Label>
-                                    <div className="p-2.5 rounded-xl border border-[#7B1113]/25 bg-rose-50/30 dark:bg-zinc-800/60 grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-36 overflow-y-auto">
-                                        {faculties.map((f) => {
-                                            const checked = data.target_faculty_ids.includes(f.id);
-                                            return (
-                                                <label key={f.id} className="flex items-center gap-2 text-xs cursor-pointer">
-                                                    <input
-                                                        type="checkbox"
-                                                        checked={checked}
-                                                        onChange={() => {
-                                                            const next = checked
-                                                                ? data.target_faculty_ids.filter((id) => id !== f.id)
-                                                                : [...data.target_faculty_ids, f.id];
-                                                            setData('target_faculty_ids', next);
-                                                        }}
-                                                        className="rounded border-zinc-300 text-[#7B1113] h-3.5 w-3.5"
-                                                    />
-                                                    <span className="truncate font-medium">
-                                                        {f.last_name}, {f.first_name}
-                                                    </span>
-                                                </label>
-                                            );
-                                        })}
-                                    </div>
-                                </div>
-                            )}
-
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                                <div className="flex flex-col gap-1.5">
-                                    <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                        Open Date
-                                    </Label>
-                                    <Input
-                                        type="datetime-local"
-                                        value={data.open_date}
-                                        onChange={(e) => setData('open_date', e.target.value)}
-                                        className="rounded-xl text-xs"
-                                    />
-                                </div>
-
-                                <div className="flex flex-col gap-1.5">
-                                    <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                        Due Date *
-                                    </Label>
-                                    <Input
-                                        type="datetime-local"
-                                        value={data.due_date}
-                                        onChange={(e) => setData('due_date', e.target.value)}
-                                        required
-                                        className="rounded-xl text-xs"
-                                    />
-                                </div>
-
-                                <div className="flex flex-col gap-1.5">
-                                    <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                        Grace Period (Days)
-                                    </Label>
-                                    <Input
-                                        type="number"
-                                        min="0"
-                                        value={data.grace_period_days}
-                                        onChange={(e) => setData('grace_period_days', parseInt(e.target.value || '0', 10))}
-                                        className="rounded-xl text-xs"
-                                    />
-                                </div>
-                            </div>
-
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                                <div className="flex flex-col gap-1.5">
-                                    <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                        Accepted Formats
-                                    </Label>
-                                    <Input
-                                        placeholder="pdf,docx,xlsx"
-                                        value={data.required_file_types}
-                                        onChange={(e) => setData('required_file_types', e.target.value)}
-                                        className="rounded-xl text-xs"
-                                    />
-                                </div>
-
-                                <div className="flex flex-col gap-1.5">
-                                    <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                        Max File Size (MB)
-                                    </Label>
-                                    <Input
-                                        type="number"
-                                        min="1"
-                                        max="200"
-                                        value={data.max_file_size_mb}
-                                        onChange={(e) => setData('max_file_size_mb', parseInt(e.target.value || '25', 10))}
-                                        className="rounded-xl text-xs"
-                                    />
-                                </div>
-
-                                <div className="flex flex-col gap-1.5">
-                                    <Label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                        Naming Convention
-                                    </Label>
-                                    <Input
-                                        placeholder="e.g. TOS_[Course]_[LastName]"
-                                        value={data.naming_convention}
-                                        onChange={(e) => setData('naming_convention', e.target.value)}
-                                        className="rounded-xl text-xs"
-                                    />
-                                </div>
-                            </div>
-
-                            <DialogFooter className="mt-4 gap-2">
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    onClick={() => setIsCreateOpen(false)}
-                                    className="rounded-xl text-xs font-bold"
-                                >
-                                    Cancel
-                                </Button>
-                                <Button
-                                    type="submit"
-                                    disabled={processing}
-                                    className="bg-gradient-to-r from-[#0B3A67] to-[#7B1113] hover:opacity-95 text-white font-bold rounded-xl text-xs px-5 shadow-xs"
-                                >
-                                    {processing ? 'Generating Obligations...' : 'Create Requirement & Notify'}
-                                </Button>
-                            </DialogFooter>
-                        </form>
-                    </DialogContent>
-                </Dialog>
+                {/* 4-Step Create Requirement Configuration Wizard */}
+                <CreateRequirementWizardModal
+                    open={isCreateOpen}
+                    onOpenChange={setIsCreateOpen}
+                    programs={programs}
+                    faculties={faculties}
+                    academicPeriods={academicPeriods}
+                    qmsDocuments={qmsDocuments}
+                    reviewers={reviewers}
+                />
 
                 {/* Edit Requirement Folder Modal */}
                 <Dialog open={!!editingFolder} onOpenChange={(open) => !open && setEditingFolder(null)}>
