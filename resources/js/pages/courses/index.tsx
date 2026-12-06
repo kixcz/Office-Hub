@@ -135,9 +135,33 @@ interface PaginatedCourses {
     links: PaginationLink[];
 }
 
+interface AcademicPeriodOption {
+    id: number;
+    code?: string;
+    academic_year: string;
+    semester: string;
+    is_current: boolean;
+}
+
+interface SectionOption {
+    id: number;
+    code: string;
+    name?: string;
+    program_id?: number;
+}
+
+interface ProgramOption {
+    id: number;
+    code: string;
+    name: string;
+}
+
 interface Props {
     courses: PaginatedCourses | Course[];
     facultyMembers: FacultyMember[];
+    academicPeriods?: AcademicPeriodOption[];
+    sections?: SectionOption[];
+    programs?: ProgramOption[];
     stats: {
         total_courses: number;
         active_courses: number;
@@ -149,6 +173,7 @@ interface Props {
     sources?: string[];
     filters: {
         search?: string;
+        program?: string;
         facility_type?: string;
         category?: string;
         status?: string;
@@ -160,6 +185,9 @@ interface Props {
 export default function CoursesCatalogIndex({
     courses: coursesProp,
     facultyMembers,
+    academicPeriods = [],
+    sections = [],
+    programs = [],
     stats,
     facilityTypes,
     categories,
@@ -171,6 +199,7 @@ export default function CoursesCatalogIndex({
     const coursesList = isPaginated ? (coursesProp as PaginatedCourses).data : (coursesProp as Course[]);
 
     const [searchTerm, setSearchTerm] = useState(filters.search || '');
+    const [selectedProgram, setSelectedProgram] = useState(filters.program || 'all');
     const [selectedFacility, setSelectedFacility] = useState(filters.facility_type || 'all');
     const [selectedCategory, setSelectedCategory] = useState(filters.category || 'all');
     const [selectedStatus, setSelectedStatus] = useState(filters.status || 'all');
@@ -178,6 +207,63 @@ export default function CoursesCatalogIndex({
 
     // Sync from Google Sheets Modal
     const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
+
+    // Assign Instructor Modal & Auto-Align State
+    const [assigningCourse, setAssigningCourse] = useState<Course | null>(null);
+    const [isAutoAligning, setIsAutoAligning] = useState(false);
+    const defaultPeriodId = useMemo(
+        () => String((academicPeriods.find((p) => p.is_current) || academicPeriods[0])?.id ?? ''),
+        [academicPeriods]
+    );
+    const {
+        data: assignData,
+        setData: setAssignData,
+        post: postAssign,
+        processing: assignProcessing,
+        reset: resetAssign,
+        errors: assignErrors,
+    } = useForm({
+        faculty_id: '',
+        academic_period_id: defaultPeriodId,
+        section_id: '',
+        section_name: '',
+    });
+
+    const handleOpenAssignModal = (course: Course) => {
+        setAssigningCourse(course);
+        setAssignData({
+            faculty_id: '',
+            academic_period_id: defaultPeriodId,
+            section_id: '',
+            section_name: '',
+        });
+    };
+
+    const handleAssignSubmit: FormEventHandler = (e) => {
+        e.preventDefault();
+        if (!assigningCourse) {
+            return;
+        }
+        postAssign(`/courses/${assigningCourse.id}/assign-instructor`, {
+            preserveScroll: true,
+            onSuccess: () => {
+                setAssigningCourse(null);
+                resetAssign();
+            },
+        });
+    };
+
+    const handleAutoAlignInstructors = () => {
+        setIsAutoAligning(true);
+        router.post(
+            '/courses/auto-align-instructors',
+            { academic_period_id: defaultPeriodId || undefined },
+            {
+                preserveScroll: true,
+                onFinish: () => setIsAutoAligning(false),
+            }
+        );
+    };
     const [spreadsheetUrl, setSpreadsheetUrl] = useState(
         'https://docs.google.com/spreadsheets/u/3/d/13LtlK6wopWwYf-7Q8rgmfOwEDo6gUMMJT32-xwEeVN8/edit?gid=1905905992#gid=1905905992'
     );
@@ -292,6 +378,7 @@ export default function CoursesCatalogIndex({
     const handleFilterChange = (updates: Record<string, string>) => {
         const nextFilters = {
             search: searchTerm,
+            program: selectedProgram,
             facility_type: selectedFacility,
             category: selectedCategory,
             status: selectedStatus,
@@ -407,7 +494,18 @@ export default function CoursesCatalogIndex({
                         </div>
                     </div>
 
-                    <div className="flex items-center gap-3 z-10">
+                    <div className="flex flex-wrap items-center gap-2.5 z-10">
+                        <button
+                            type="button"
+                            onClick={handleAutoAlignInstructors}
+                            disabled={isAutoAligning}
+                            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-white bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-300/40 rounded-xl shadow-xs transition-all cursor-pointer backdrop-blur-sm disabled:opacity-60"
+                            title="Automatically align courses to instructors from synced spreadsheet & schedule data"
+                        >
+                            <RefreshCw className={cn('w-4 h-4 text-emerald-200', isAutoAligning && 'animate-spin')} />
+                            <span>{isAutoAligning ? 'Aligning...' : 'Auto-Align Instructors'}</span>
+                        </button>
+
                         <button
                             onClick={() => setIsSyncModalOpen(true)}
                             className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-white bg-white/10 hover:bg-white/20 border border-white/25 rounded-xl shadow-xs transition-all cursor-pointer backdrop-blur-sm"
@@ -495,6 +593,23 @@ export default function CoursesCatalogIndex({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-3">
+                        {/* Program Filter */}
+                        <select
+                            value={selectedProgram}
+                            onChange={(e) => {
+                                setSelectedProgram(e.target.value);
+                                handleFilterChange({ program: e.target.value });
+                            }}
+                            className="px-3 py-2 text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl focus:outline-none text-slate-700 dark:text-slate-200"
+                        >
+                            <option value="all">All Programs</option>
+                            {programs.map((prog) => (
+                                <option key={prog.id} value={String(prog.id)}>
+                                    {prog.code} — {prog.name}
+                                </option>
+                            ))}
+                        </select>
+
                         {/* Facility Type Filter */}
                         <select
                             value={selectedFacility}
@@ -605,6 +720,28 @@ export default function CoursesCatalogIndex({
                                                                 Track: {course.specialization_tag}
                                                             </span>
                                                         )}
+                                                        {course.course_offerings && course.course_offerings.some((o) => o.faculty) && (
+                                                            <div className="mt-1.5 flex flex-wrap gap-1">
+                                                                {course.course_offerings
+                                                                    .filter((o) => o.faculty)
+                                                                    .slice(0, 3)
+                                                                    .map((o) => (
+                                                                        <span
+                                                                            key={o.id}
+                                                                            className="inline-flex items-center gap-1 rounded-full bg-[#0B3A67]/10 px-2 py-0.5 text-[10px] font-bold text-[#0B3A67] dark:bg-sky-950/60 dark:text-sky-300"
+                                                                        >
+                                                                            <UserCheck className="h-2.5 w-2.5" />
+                                                                            {o.faculty?.full_name}
+                                                                            {o.section_name ? ` · ${o.section_name}` : ''}
+                                                                        </span>
+                                                                    ))}
+                                                                {course.course_offerings.filter((o) => o.faculty).length > 3 && (
+                                                                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-500">
+                                                                        +{course.course_offerings.filter((o) => o.faculty).length - 3} more
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        )}
                                                     </div>
                                                 </td>
 
@@ -686,6 +823,13 @@ export default function CoursesCatalogIndex({
                                                 {/* Actions */}
                                                 <td className="py-3.5 px-4 text-right pr-6">
                                                     <div className="flex items-center justify-end gap-1.5">
+                                                        <button
+                                                            onClick={() => handleOpenAssignModal(course)}
+                                                            className="p-1.5 rounded-lg border border-[#0B3A67]/25 bg-[#0B3A67]/5 hover:bg-[#0B3A67] hover:text-white text-[#0B3A67] dark:text-sky-300 transition-colors cursor-pointer"
+                                                            title="Assign Instructor to Course"
+                                                        >
+                                                            <UserCheck className="w-3.5 h-3.5" />
+                                                        </button>
                                                         <button
                                                             onClick={() => {
                                                                 setSelectedCourse(course);
@@ -1426,6 +1570,125 @@ export default function CoursesCatalogIndex({
                                 <span>{isSyncing ? 'Syncing Catalog...' : 'Start Sync & Import'}</span>
                             </button>
                         </DialogFooter>
+                    </DialogContent>
+                </Dialog>
+
+                {/* ASSIGN INSTRUCTOR TO COURSE MODAL */}
+                <Dialog open={!!assigningCourse} onOpenChange={(open) => !open && setAssigningCourse(null)}>
+                    <DialogContent className="max-w-lg rounded-2xl p-0 overflow-hidden bg-white dark:bg-slate-900">
+                        <div className="bg-gradient-to-r from-[#0B3A67] via-[#3A2246] to-[#7B1113] px-6 py-4 text-white">
+                            <DialogTitle className="text-base font-extrabold text-white flex items-center gap-2">
+                                <UserCheck className="w-4 h-4" />
+                                Assign Instructor to Course
+                            </DialogTitle>
+                            <DialogDescription className="text-xs text-white/80 mt-0.5">
+                                {assigningCourse ? `${assigningCourse.code} — ${assigningCourse.title}` : ''}
+                            </DialogDescription>
+                        </div>
+
+                        <form onSubmit={handleAssignSubmit} className="p-6 space-y-4">
+                            <div className="space-y-1.5">
+                                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                                    Instructor / Faculty Member <span className="text-rose-500">*</span>
+                                </label>
+                                <select
+                                    required
+                                    value={assignData.faculty_id}
+                                    onChange={(e) => setAssignData('faculty_id', e.target.value)}
+                                    className="h-10 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 px-3 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:border-[#0B3A67] focus:bg-white focus:outline-none"
+                                >
+                                    <option value="">Select faculty member...</option>
+                                    {facultyMembers.map((f) => (
+                                        <option key={f.id} value={String(f.id)}>
+                                            {f.full_name} {f.employment_type ? `(${f.employment_type})` : ''}
+                                        </option>
+                                    ))}
+                                </select>
+                                {assignErrors.faculty_id && (
+                                    <p className="text-[11px] font-semibold text-rose-600">{assignErrors.faculty_id}</p>
+                                )}
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                <div className="space-y-1.5">
+                                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                                        Academic Period
+                                    </label>
+                                    <select
+                                        value={assignData.academic_period_id}
+                                        onChange={(e) => setAssignData('academic_period_id', e.target.value)}
+                                        className="h-10 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 px-3 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:border-[#0B3A67] focus:bg-white focus:outline-none"
+                                    >
+                                        {academicPeriods.map((ap) => (
+                                            <option key={ap.id} value={String(ap.id)}>
+                                                {ap.academic_year} · {ap.semester}
+                                                {ap.is_current ? ' (Current)' : ''}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+
+                                <div className="space-y-1.5">
+                                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                                        Section (Optional)
+                                    </label>
+                                    <select
+                                        value={assignData.section_id}
+                                        onChange={(e) => {
+                                            const secId = e.target.value;
+                                            const sec = sections.find((s) => String(s.id) === secId);
+                                            setAssignData((prev) => ({
+                                                ...prev,
+                                                section_id: secId,
+                                                section_name: sec ? sec.code || sec.name || '' : prev.section_name,
+                                            }));
+                                        }}
+                                        className="h-10 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 px-3 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:border-[#0B3A67] focus:bg-white focus:outline-none"
+                                    >
+                                        <option value="">General / Custom Section</option>
+                                        {sections.map((s) => (
+                                            <option key={s.id} value={String(s.id)}>
+                                                {s.code || s.name}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div className="space-y-1.5">
+                                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                                    Section Label
+                                </label>
+                                <input
+                                    type="text"
+                                    value={assignData.section_name}
+                                    onChange={(e) => setAssignData('section_name', e.target.value)}
+                                    placeholder="e.g., BSIT 3A, BSIS 2B, or leave blank for General"
+                                    className="h-10 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 px-3 text-xs font-medium text-slate-800 dark:text-slate-100 focus:border-[#0B3A67] focus:bg-white focus:outline-none"
+                                />
+                                <p className="text-[10px] text-slate-400">
+                                    Automatically syncs with active course-based &amp; section-based compliance requirements.
+                                </p>
+                            </div>
+
+                            <DialogFooter className="gap-2 pt-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setAssigningCourse(null)}
+                                    className="px-4 py-2 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 cursor-pointer"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={assignProcessing || !assignData.faculty_id}
+                                    className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold text-white rounded-xl bg-gradient-to-r from-[#0B3A67] to-[#7B1113] hover:opacity-95 shadow-xs disabled:opacity-50 cursor-pointer"
+                                >
+                                    <UserCheck className="w-3.5 h-3.5" />
+                                    {assignProcessing ? 'Assigning...' : 'Assign Instructor'}
+                                </button>
+                            </DialogFooter>
+                        </form>
                     </DialogContent>
                 </Dialog>
 

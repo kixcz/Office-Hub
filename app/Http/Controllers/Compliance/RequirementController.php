@@ -17,6 +17,7 @@ use App\Models\SubmissionAuditLog;
 use App\Models\User;
 use App\Services\Compliance\RequirementObligationService;
 use App\Services\Compliance\RequirementSubmissionDocxService;
+use App\Services\Compliance\RequirementTemplateService;
 use App\Services\ComplianceService;
 use App\Services\PortalContextService;
 use App\Services\ScopeBrandingService;
@@ -568,6 +569,7 @@ class RequirementController extends Controller
                 'exam_period' => $req->exam_period,
                 'due_date' => $req->due_date ? Carbon::parse($req->due_date)->format('M d, Y') : 'No due date',
                 'due_date_raw' => $req->due_date ? Carbon::parse($req->due_date)->format('Y-m-d') : null,
+                'due_date_input' => $req->due_date ? Carbon::parse($req->due_date)->format('Y-m-d\TH:i') : '',
                 'status' => $req->status ?: 'Open',
                 'health_indicator' => $health,
                 'academic_year' => $req->academic_year,
@@ -592,6 +594,19 @@ class RequirementController extends Controller
                 'approver_id' => $req->approver_id,
                 'naming_convention' => $req->naming_convention,
                 'open_date' => $req->open_date ? Carbon::parse($req->open_date)->format('Y-m-d\TH:i') : '',
+                'classification' => (string) ((is_array($req->policy_config) ? ($req->policy_config['classification'] ?? null) : null) ?? 'mandatory'),
+                'employment_classifications' => is_array($req->policy_config['employment_classifications'] ?? null) ? $req->policy_config['employment_classifications'] : [],
+                'exclude_study_leave' => (bool) (is_array($req->policy_config) ? ($req->policy_config['exclude_study_leave'] ?? true) : true),
+                'allow_late_submissions' => (bool) (is_array($req->policy_config) ? ($req->policy_config['allow_late_submissions'] ?? true) : true),
+                'allow_revisions' => (bool) (is_array($req->policy_config) ? ($req->policy_config['allow_revisions'] ?? true) : true),
+                'allow_bulk_submissions' => (bool) (is_array($req->policy_config) ? ($req->policy_config['allow_bulk_submissions'] ?? true) : true),
+                'automated_reminders' => (bool) (is_array($req->policy_config) ? ($req->policy_config['automated_reminders'] ?? true) : true),
+                'notify_days_before_due' => (int) (is_array($req->policy_config) ? ($req->policy_config['notify_days_before_due'] ?? 3) : 3),
+                'loading_sync_enabled' => (bool) (is_array($req->policy_config) ? ($req->policy_config['loading_sync_enabled'] ?? true) : true),
+                'approval_workflow' => (string) (is_array($req->policy_config) ? ($req->policy_config['approval_workflow'] ?? ($req->requires_approval ? 'single_program_head' : 'none')) : ($req->requires_approval ? 'single_program_head' : 'none')),
+                'assigned_reviewer_ids' => is_array($req->policy_config['assigned_reviewer_ids'] ?? null)
+                    ? array_values(array_map('intval', $req->policy_config['assigned_reviewer_ids']))
+                    : ($req->reviewer_id ? [(int) $req->reviewer_id] : []),
                 'assigned_count' => $assigned,
                 'total_obligations' => $assigned,
                 'submitted_count' => $submitted,
@@ -632,16 +647,15 @@ class RequirementController extends Controller
             ->values()
             ->all();
 
-        $reviewers = User::whereHas('roles', fn ($q) => $q->whereIn('name', [
-            'College Admin',
-            'Program Head',
-            'Program Chair',
-            'Dean',
-            'System Administrator',
-        ]))->orderBy('name')->get(['id', 'name', 'email']);
+        $reviewers = $this->resolveCollegeReviewers($scopeCollegeId ? (int) $scopeCollegeId : null);
+        $requirementTemplates = app(RequirementTemplateService::class)
+            ->getTemplatesForCollege($scopeCollegeId ? (int) $scopeCollegeId : null)
+            ->values()
+            ->all();
 
         return Inertia::render('compliance/requirements/index', [
             'requirements' => $requirements,
+            'requirementTemplates' => $requirementTemplates,
             'enhancedFolders' => $enhancedFolders,
             'courseViewRows' => $courseViewRows,
             'programs' => $programs,
@@ -1159,6 +1173,22 @@ class RequirementController extends Controller
             'revision_number' => $doc->currentRevision?->revision_number ?? 'Rev 00',
         ])->values()->all();
 
+        $policyCfg = is_array($requirement->policy_config) ? $requirement->policy_config : [];
+        $facultiesForWizard = Faculty::with('program:id,code,name')
+            ->when($requirement->college_id, fn ($q) => $q->whereHas('program', fn ($pq) => $pq->where('college_id', $requirement->college_id)))
+            ->orderBy('last_name')
+            ->get(['id', 'first_name', 'last_name', 'email', 'employment_type', 'appointment_status', 'program_id'])
+            ->map(fn (Faculty $f): array => [
+                'id' => $f->id,
+                'first_name' => $f->first_name,
+                'last_name' => $f->last_name,
+                'email' => $f->email,
+                'employment_status' => $f->employment_type ?: ($f->appointment_status ?: 'Regular'),
+                'program' => $f->program ? ['code' => $f->program->code, 'name' => $f->program->name] : null,
+            ])
+            ->values()
+            ->all();
+
         return Inertia::render('compliance/requirements/show', [
             'requirement' => [
                 'id' => $requirement->id,
@@ -1174,6 +1204,7 @@ class RequirementController extends Controller
                 'semester' => $requirement->semester,
                 'due_date' => $dueDate ? $dueDate->format('M d, Y') : '—',
                 'due_date_raw' => $requirement->due_date ? Carbon::parse($requirement->due_date)->format('Y-m-d') : null,
+                'due_date_input' => $requirement->due_date ? Carbon::parse($requirement->due_date)->format('Y-m-d\TH:i') : '',
                 'countdown_label' => $countdownLabel,
                 'status' => $requirement->status ?: 'Open',
                 'health_indicator' => $requirement->health_indicator ?: 'On Track',
@@ -1203,6 +1234,25 @@ class RequirementController extends Controller
                 'target_faculty_ids' => $requirement->target_faculty_ids ?: [],
                 'target_course_ids' => $requirement->target_course_ids ?: [],
                 'college_id' => $requirement->college_id,
+                'classification' => (string) ($policyCfg['classification'] ?? 'mandatory'),
+                'employment_classifications' => is_array($policyCfg['employment_classifications'] ?? null) ? $policyCfg['employment_classifications'] : [],
+                'exclude_study_leave' => (bool) ($policyCfg['exclude_study_leave'] ?? true),
+                'allow_late_submissions' => (bool) ($policyCfg['allow_late_submissions'] ?? true),
+                'allow_revisions' => (bool) ($policyCfg['allow_revisions'] ?? true),
+                'allow_bulk_submissions' => (bool) ($policyCfg['allow_bulk_submissions'] ?? true),
+                'automated_reminders' => (bool) ($policyCfg['automated_reminders'] ?? true),
+                'notify_days_before_due' => (int) ($policyCfg['notify_days_before_due'] ?? 3),
+                'loading_sync_enabled' => (bool) ($policyCfg['loading_sync_enabled'] ?? true),
+                'approval_workflow' => (string) ($policyCfg['approval_workflow'] ?? ($requirement->requires_approval ? 'single_program_head' : 'none')),
+                'assigned_reviewer_ids' => is_array($policyCfg['assigned_reviewer_ids'] ?? null)
+                    ? array_values(array_map('intval', $policyCfg['assigned_reviewer_ids']))
+                    : ($requirement->reviewer_id ? [(int) $requirement->reviewer_id] : []),
+                'assigned_reviewer_names' => User::whereIn(
+                    'id',
+                    is_array($policyCfg['assigned_reviewer_ids'] ?? null) && ! empty($policyCfg['assigned_reviewer_ids'])
+                        ? array_map('intval', $policyCfg['assigned_reviewer_ids'])
+                        : ($requirement->reviewer_id ? [(int) $requirement->reviewer_id] : [])
+                )->orderBy('name')->pluck('name')->values()->all(),
             ],
             'submissions' => $processedSubmissions,
             'pagination' => [
@@ -1240,9 +1290,70 @@ class RequirementController extends Controller
             'qmsDocuments' => $qmsDocuments,
             'scopeOptions' => Requirement::SCOPE_LABELS,
             'programs' => $programs,
+            'faculties' => $facultiesForWizard,
             'activityLogs' => $allActivityLogs,
-            'reviewers' => User::whereHas('roles', fn ($q) => $q->whereIn('name', ['College Admin', 'Program Head', 'Program Chair', 'Dean', 'System Administrator']))->get(['id', 'name', 'email']),
+            'reviewers' => $this->resolveCollegeReviewers($requirement->college_id),
         ]);
+    }
+
+    /**
+     * Resolve all eligible college faculty, employees, and administrators who can be tagged as reviewers/checkers.
+     *
+     * @return array<int, array{id: int, name: string, email: string, role_label: string}>
+     */
+    protected function resolveCollegeReviewers(?int $collegeId = null): array
+    {
+        $collegeFacultyUserIds = Faculty::query()
+            ->whereNotNull('user_id')
+            ->when($collegeId, fn ($q) => $q->whereHas('program', fn ($pq) => $pq->where('college_id', $collegeId)))
+            ->pluck('user_id')
+            ->map(fn ($id): int => (int) $id)
+            ->all();
+
+        $facultyByUserId = Faculty::with('program:id,code')
+            ->whereIn('user_id', $collegeFacultyUserIds)
+            ->get(['user_id', 'academic_rank', 'program_id'])
+            ->keyBy('user_id');
+
+        $users = User::with('roles:id,name')
+            ->where(function ($q) use ($collegeFacultyUserIds) {
+                $q->whereHas('roles', fn ($rq) => $rq->whereIn('name', [
+                    'College Admin',
+                    'Program Head',
+                    'Program Chair',
+                    'Dean',
+                    'System Administrator',
+                    'Faculty',
+                    'Staff',
+                    'Employee',
+                ]));
+
+                if (! empty($collegeFacultyUserIds)) {
+                    $q->orWhereIn('id', $collegeFacultyUserIds);
+                }
+            })
+            ->orderBy('name')
+            ->get(['id', 'name', 'email']);
+
+        return $users->map(function (User $u) use ($facultyByUserId): array {
+            $fac = $facultyByUserId->get($u->id);
+            $roleName = $u->roles->first()?->name;
+
+            if ($fac) {
+                $prog = $fac->program?->code;
+                $rank = $fac->academic_rank ?: 'Faculty';
+                $label = $prog ? "{$rank} · {$prog}" : $rank;
+            } else {
+                $label = $roleName ?: 'Employee';
+            }
+
+            return [
+                'id' => (int) $u->id,
+                'name' => $u->name,
+                'email' => $u->email,
+                'role_label' => $label,
+            ];
+        })->values()->all();
     }
 
     /**
@@ -1307,7 +1418,7 @@ class RequirementController extends Controller
             'academic_year' => 'required|string|max:255',
             'semester' => 'required|string|max:255',
             'exam_period' => 'nullable|string|max:80',
-            'submission_scope' => 'nullable|string|in:per_faculty,per_course,per_section,custom',
+            'submission_scope' => 'nullable|string|in:per_faculty,per_course,per_section,course_shared,program,custom',
             'classification' => 'nullable|string|in:mandatory,optional',
             'due_date' => 'required|date',
             'open_date' => 'nullable|date',
@@ -1335,6 +1446,8 @@ class RequirementController extends Controller
             'qms_revision_number' => 'nullable|string|max:50',
             'reviewer_id' => 'nullable|integer|exists:users,id',
             'approver_id' => 'nullable|integer|exists:users,id',
+            'assigned_reviewer_ids' => 'nullable|array',
+            'assigned_reviewer_ids.*' => 'integer|exists:users,id',
             'naming_convention' => 'nullable|string|max:255',
             'late_policy' => 'nullable|string|max:255',
             'status' => 'nullable|string|max:255',
@@ -1425,6 +1538,10 @@ class RequirementController extends Controller
             : true;
         $approvalWorkflow = $validated['approval_workflow'] ?? ($requiresApproval ? 'single_program_head' : 'none');
 
+        $assignedReviewerIds = ! empty($validated['assigned_reviewer_ids'])
+            ? array_values(array_unique(array_map('intval', $validated['assigned_reviewer_ids'])))
+            : [];
+
         $policyConfig = [
             'classification' => $validated['classification'] ?? 'mandatory',
             'employment_classifications' => ! empty($validated['employment_classifications'])
@@ -1440,6 +1557,7 @@ class RequirementController extends Controller
             'notify_days_before_due' => (int) ($validated['notify_days_before_due'] ?? 3),
             'loading_sync_enabled' => array_key_exists('loading_sync_enabled', $validated) ? (bool) $validated['loading_sync_enabled'] : true,
             'approval_workflow' => $approvalWorkflow,
+            'assigned_reviewer_ids' => $assignedReviewerIds,
             'published_at' => $isDraft ? null : now()->toDateTimeString(),
         ];
 
@@ -1455,8 +1573,13 @@ class RequirementController extends Controller
             $validated['notify_days_before_due'],
             $validated['loading_sync_enabled'],
             $validated['approval_workflow'],
+            $validated['assigned_reviewer_ids'],
             $validated['publish_action']
         );
+
+        if (empty($validated['reviewer_id']) && ! empty($assignedReviewerIds)) {
+            $validated['reviewer_id'] = $assignedReviewerIds[0];
+        }
 
         $validated['program_id'] = $programId;
         $validated['applicable_programs'] = ! empty($applicablePrograms) ? $applicablePrograms : null;
@@ -1519,15 +1642,26 @@ class RequirementController extends Controller
             'academic_period_id' => 'nullable|integer|exists:academic_periods,id',
             'academic_year' => 'required|string|max:255',
             'semester' => 'required|string|max:255',
-            'exam_period' => 'nullable|string|in:Prelim,Midterm,Final,Whole Semester',
-            'submission_scope' => 'nullable|string|in:per_faculty,per_course,per_section,custom',
+            'exam_period' => 'nullable|string|max:80',
+            'submission_scope' => 'nullable|string|in:per_faculty,per_course,per_section,course_shared,program,custom',
+            'classification' => 'nullable|string|in:mandatory,optional',
             'due_date' => 'required|date',
             'open_date' => 'nullable|date',
             'grace_period_days' => 'nullable|integer|min:0',
             'required_file_types' => 'nullable|string|max:255',
             'max_file_size_mb' => 'nullable|integer|min:1|max:200',
             'allow_multiple_files' => 'nullable|boolean',
+            'allow_late_submissions' => 'nullable|boolean',
+            'allow_revisions' => 'nullable|boolean',
+            'allow_bulk_submissions' => 'nullable|boolean',
+            'automated_reminders' => 'nullable|boolean',
+            'notify_days_before_due' => 'nullable|integer|min:0|max:30',
+            'loading_sync_enabled' => 'nullable|boolean',
             'requires_approval' => 'nullable|boolean',
+            'approval_workflow' => 'nullable|string|in:none,single_program_head,single_dean,sequential_ph_then_dean,custom',
+            'employment_classifications' => 'nullable|array',
+            'employment_classifications.*' => 'string|max:60',
+            'exclude_study_leave' => 'nullable|boolean',
             'required_attachments' => 'nullable|array',
             'required_attachments.*' => 'string|max:120',
             'submission_instructions' => 'nullable|string',
@@ -1536,6 +1670,8 @@ class RequirementController extends Controller
             'qms_revision_number' => 'nullable|string|max:50',
             'reviewer_id' => 'nullable|integer|exists:users,id',
             'approver_id' => 'nullable|integer|exists:users,id',
+            'assigned_reviewer_ids' => 'nullable|array',
+            'assigned_reviewer_ids.*' => 'integer|exists:users,id',
             'naming_convention' => 'nullable|string|max:255',
             'status' => 'nullable|string|max:255',
             'program_id' => 'nullable',
@@ -1613,6 +1749,58 @@ class RequirementController extends Controller
                 ? array_values(array_filter(array_map('trim', $validated['required_attachments'])))
                 : null;
         }
+        $existingCfg = is_array($requirement->policy_config) ? $requirement->policy_config : [];
+        $policyConfig = array_merge($existingCfg, [
+            'classification' => $validated['classification'] ?? ($existingCfg['classification'] ?? 'mandatory'),
+            'employment_classifications' => array_key_exists('employment_classifications', $validated)
+                ? array_values(array_filter(array_map('trim', $validated['employment_classifications'] ?? [])))
+                : ($existingCfg['employment_classifications'] ?? []),
+            'exclude_study_leave' => array_key_exists('exclude_study_leave', $validated)
+                ? (bool) $validated['exclude_study_leave']
+                : (bool) ($existingCfg['exclude_study_leave'] ?? true),
+            'allow_late_submissions' => array_key_exists('allow_late_submissions', $validated)
+                ? (bool) $validated['allow_late_submissions']
+                : (bool) ($existingCfg['allow_late_submissions'] ?? true),
+            'allow_revisions' => array_key_exists('allow_revisions', $validated)
+                ? (bool) $validated['allow_revisions']
+                : (bool) ($existingCfg['allow_revisions'] ?? true),
+            'allow_bulk_submissions' => array_key_exists('allow_bulk_submissions', $validated)
+                ? (bool) $validated['allow_bulk_submissions']
+                : (bool) ($existingCfg['allow_bulk_submissions'] ?? true),
+            'automated_reminders' => array_key_exists('automated_reminders', $validated)
+                ? (bool) $validated['automated_reminders']
+                : (bool) ($existingCfg['automated_reminders'] ?? true),
+            'notify_days_before_due' => array_key_exists('notify_days_before_due', $validated)
+                ? (int) $validated['notify_days_before_due']
+                : (int) ($existingCfg['notify_days_before_due'] ?? 3),
+            'loading_sync_enabled' => array_key_exists('loading_sync_enabled', $validated)
+                ? (bool) $validated['loading_sync_enabled']
+                : (bool) ($existingCfg['loading_sync_enabled'] ?? true),
+            'approval_workflow' => $validated['approval_workflow'] ?? ($existingCfg['approval_workflow'] ?? (($validated['requires_approval'] ?? $requirement->requires_approval) ? 'single_program_head' : 'none')),
+            'assigned_reviewer_ids' => array_key_exists('assigned_reviewer_ids', $validated)
+                ? array_values(array_unique(array_map('intval', $validated['assigned_reviewer_ids'] ?? [])))
+                : ($existingCfg['assigned_reviewer_ids'] ?? []),
+        ]);
+
+        if (empty($validated['reviewer_id']) && ! empty($policyConfig['assigned_reviewer_ids'])) {
+            $validated['reviewer_id'] = $policyConfig['assigned_reviewer_ids'][0];
+        }
+
+        unset(
+            $validated['classification'],
+            $validated['employment_classifications'],
+            $validated['exclude_study_leave'],
+            $validated['allow_late_submissions'],
+            $validated['allow_revisions'],
+            $validated['allow_bulk_submissions'],
+            $validated['automated_reminders'],
+            $validated['notify_days_before_due'],
+            $validated['loading_sync_enabled'],
+            $validated['approval_workflow'],
+            $validated['assigned_reviewer_ids']
+        );
+
+        $validated['policy_config'] = $policyConfig;
         if ($targetCollegeId && ! $requirement->college_id) {
             $validated['college_id'] = $targetCollegeId;
         }
@@ -1620,12 +1808,14 @@ class RequirementController extends Controller
         $requirement->update($validated);
 
         $obligationService->syncPolicy($requirement);
-        $obligationService->syncObligationsForRequirement($requirement, false);
+        if (strtolower((string) $requirement->status) !== 'draft') {
+            $obligationService->syncObligationsForRequirement($requirement, false);
+        }
 
         ComplianceService::flushSyncCache();
         TvDisplayController::bustCache();
 
-        return redirect()->back()->with('success', 'Requirement Folder updated and obligations synchronized.');
+        return redirect()->back()->with('success', 'Requirement Folder configuration updated and obligations synchronized.');
     }
 
     /**
@@ -2234,7 +2424,7 @@ class RequirementController extends Controller
 
         $payload = $this->buildExportPayload($request, $requirement);
 
-        $columns = $validated['columns'] ?? RequirementSubmissionDocxService::DEFAULT_COLUMNS;
+        $columns = $validated['columns'] ?? ($payload['default_columns'] ?? RequirementSubmissionDocxService::DEFAULT_COLUMNS);
         $customColumns = $validated['custom_columns'] ?? [];
 
         $cellOverrides = [];
@@ -2563,7 +2753,11 @@ class RequirementController extends Controller
             'programs' => array_values($programsMap),
             'prepared_by' => (string) ($user?->name ?: 'College Administrator'),
             'generated_at' => now()->format('F d, Y h:i A'),
-            'default_columns' => RequirementSubmissionDocxService::DEFAULT_COLUMNS,
+            'default_columns' => match ($requirement->submission_scope) {
+                Requirement::SCOPE_PER_COURSE => ['faculty_name', 'course_code', 'submitted_at', 'remarks'],
+                Requirement::SCOPE_PER_SECTION => ['faculty_name', 'course_code', 'assigned_sections', 'submitted_at', 'remarks'],
+                default => RequirementSubmissionDocxService::DEFAULT_COLUMNS,
+            },
             'column_catalog' => collect(RequirementSubmissionDocxService::COLUMN_CATALOG)
                 ->map(fn (array $meta, string $key): array => [
                     'key' => $key,

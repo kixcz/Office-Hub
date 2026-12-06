@@ -9,6 +9,7 @@ use App\Http\Controllers\College\CollegeBrandSettingController;
 use App\Http\Controllers\Compliance\ComplianceTrackerController;
 use App\Http\Controllers\Compliance\PendingOutputController;
 use App\Http\Controllers\Compliance\RequirementController;
+use App\Http\Controllers\Compliance\RequirementTemplateController;
 use App\Http\Controllers\Compliance\SubmissionController;
 use App\Http\Controllers\CourseController;
 use App\Http\Controllers\CourseOfferingController;
@@ -164,6 +165,14 @@ Route::middleware(['auth'])->group(function () {
     Route::prefix('compliance')->name('compliance.')->group(function () {
         Route::post('requirements/preview-publication', [RequirementController::class, 'previewPublication'])->name('requirements.preview-publication');
         Route::post('requirements/{requirement}/publish', [RequirementController::class, 'publish'])->name('requirements.publish');
+        Route::post('requirement-templates', [RequirementTemplateController::class, 'store'])->name('requirement-templates.store');
+        Route::put('requirement-templates/{template}', [RequirementTemplateController::class, 'update'])->name('requirement-templates.update');
+        Route::post('requirement-templates/{template}/duplicate', [RequirementTemplateController::class, 'duplicate'])->name('requirement-templates.duplicate');
+        Route::delete('requirement-templates/{template}', [RequirementTemplateController::class, 'destroy'])->name('requirement-templates.destroy');
+        Route::post('requirement-templates', [RequirementTemplateController::class, 'store'])->name('requirement-templates.store');
+        Route::put('requirement-templates/{template}', [RequirementTemplateController::class, 'update'])->name('requirement-templates.update');
+        Route::post('requirement-templates/{template}/duplicate', [RequirementTemplateController::class, 'duplicate'])->name('requirement-templates.duplicate');
+        Route::delete('requirement-templates/{template}', [RequirementTemplateController::class, 'destroy'])->name('requirement-templates.destroy');
         Route::get('requirements/{requirement}/export-data', [RequirementController::class, 'exportData'])->name('requirements.export-data');
         Route::get('requirements/{requirement}/export-docx', [RequirementController::class, 'exportDocx'])->name('requirements.export-docx');
         Route::get('requirements/{requirement}/template', [RequirementController::class, 'downloadTemplate'])->name('requirements.template');
@@ -379,6 +388,8 @@ Route::middleware(['auth'])->group(function () {
         Route::post('settings', [SettingController::class, 'store'])->name('settings.store');
         Route::post('settings/reset', [SettingController::class, 'reset'])->name('settings.reset');
         Route::post('settings/generate-code', [SettingController::class, 'generateCode'])->name('settings.generate-code');
+        Route::post('settings/exam-week-banner', [SettingController::class, 'saveExamWeekBanner'])->name('settings.exam-week-banner.save');
+        Route::post('settings/exam-week-banner/reset', [SettingController::class, 'resetExamWeekBanner'])->name('settings.exam-week-banner.reset');
 
         Route::get('preview', [TvStudioController::class, 'preview'])->name('preview.index');
         Route::get('history', [TvStudioController::class, 'history'])->name('history.index');
@@ -442,6 +453,8 @@ Route::middleware(['auth'])->group(function () {
     // Academic Structure: Canonical Courses Catalog
     Route::post('/courses/sync-sheets', [CourseController::class, 'syncSheets'])->name('courses.sync-sheets');
     Route::post('/courses/import', [CourseController::class, 'importCatalog'])->name('courses.import');
+    Route::post('/courses/auto-align-instructors', [CourseController::class, 'autoAlignInstructors'])->name('courses.auto-align-instructors');
+    Route::post('/courses/{course}/assign-instructor', [CourseController::class, 'assignInstructor'])->name('courses.assign-instructor');
     Route::resource('courses', CourseController::class);
 
     // Academic Structure: Sections (Student Cohorts)
@@ -473,6 +486,10 @@ Route::middleware(['auth'])->group(function () {
     Route::prefix('operations/exam-monitoring')->name('operations.exam-monitoring.')->group(function () {
         Route::get('/', [ExamMonitoringController::class, 'index'])->name('index');
         Route::post('/', [ExamMonitoringController::class, 'store'])->name('store');
+        Route::post('/sync-regular-schedule', [ExamMonitoringController::class, 'syncFromRegularSchedule'])->name('sync-regular-schedule');
+        Route::get('/export-docx', [ExamMonitoringController::class, 'exportDocx'])->name('export-docx');
+        Route::post('/bulk-status', [ExamMonitoringController::class, 'bulkUpdateStatus'])->name('bulk-status');
+        Route::delete('/bulk-destroy', [ExamMonitoringController::class, 'bulkDestroy'])->name('bulk-destroy');
         Route::patch('/{examSchedule}/conducted', [ExamMonitoringController::class, 'markConducted'])->name('conducted');
         Route::patch('/{examSchedule}/not-conducted', [ExamMonitoringController::class, 'markNotConducted'])->name('not-conducted');
         Route::patch('/{examSchedule}/reschedule', [ExamMonitoringController::class, 'reschedule'])->name('reschedule');

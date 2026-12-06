@@ -241,6 +241,9 @@ export function RequirementExportModal({
                     return;
                 }
                 setPayload(data);
+                if (Array.isArray(data.default_columns) && data.default_columns.length > 0) {
+                    setSelectedColumns(data.default_columns);
+                }
                 setPreparedBy(data.prepared_by || 'College Administrator');
                 setNotedBy(data.requirement.reviewer_name || 'Program Head / Coordinator');
                 setApprovedBy(data.college.dean_name || 'College Dean');
@@ -511,87 +514,74 @@ export function RequirementExportModal({
 
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(8);
-        doc.setTextColor(71, 85, 105);
+        doc.setTextColor(107, 114, 128);
         doc.text('REPUBLIC OF THE PHILIPPINES', pageWidth / 2, currentY + 3.5, { align: 'center' });
 
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(12);
-        doc.setTextColor(11, 58, 103);
+        doc.setTextColor(17, 24, 39);
         doc.text(payload.institution.name.toUpperCase(), pageWidth / 2, currentY + 8.5, { align: 'center' });
 
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(9.5);
-        doc.setTextColor(30, 41, 59);
+        doc.setTextColor(17, 24, 39);
         doc.text(payload.college.name.toUpperCase(), pageWidth / 2, currentY + 13, { align: 'center' });
 
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(7.5);
-        doc.setTextColor(100, 116, 139);
+        doc.setTextColor(107, 114, 128);
         doc.text(payload.institution.address, pageWidth / 2, currentY + 17, { align: 'center' });
 
         currentY += 20;
 
-        // Formal double divider
-        doc.setDrawColor(11, 58, 103);
-        doc.setLineWidth(0.75);
+        // Clean single institutional dark charcoal divider matching PDF template
+        doc.setDrawColor(17, 24, 39);
+        doc.setLineWidth(0.55);
         doc.line(margin, currentY, pageWidth - margin, currentY);
-        doc.setLineWidth(0.25);
-        doc.line(margin, currentY + 1.2, pageWidth - margin, currentY + 1.2);
         currentY += 6.5;
 
-        // 2. Document Title Banner
-        const titleStr = (documentTitle.trim() || 'FACULTY REQUIREMENT SUBMISSION LOG').toUpperCase();
+        // 2. Document Title & Scope Subtitle
+        const titleStr = (documentTitle.trim() || 'FACULTY REQUIREMENT SUBMISSION REPORT').toUpperCase();
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(11.5);
-        doc.setTextColor(15, 23, 42);
+        doc.setFontSize(12);
+        doc.setTextColor(17, 24, 39);
         doc.text(titleStr, pageWidth / 2, currentY, { align: 'center' });
         currentY += 4.8;
 
-        const subtitleStr = `${payload.requirement.title}  |  ${payload.requirement.academic_year} • ${payload.requirement.semester}`;
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(9);
-        doc.setTextColor(123, 17, 19);
-        doc.text(subtitleStr, pageWidth / 2, currentY, { align: 'center', maxWidth: contentWidth });
-        currentY += 5.5;
+        const scopeSubtitleStr =
+            programFilter !== 'all'
+                ? `Program-Level | ${programFilter}`
+                : 'College-Wide | All Applicable Faculty';
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8.5);
+        doc.setTextColor(82, 82, 91);
+        doc.text(scopeSubtitleStr, pageWidth / 2, currentY, { align: 'center', maxWidth: contentWidth });
+        currentY += 6;
 
-        // 3. Formal Requirement Metadata Grid
-        const metaBoxHeight = 16.5;
-        doc.setFillColor(248, 250, 252);
-        doc.setDrawColor(203, 213, 225);
-        doc.setLineWidth(0.25);
-        doc.rect(margin, currentY, contentWidth, metaBoxHeight, 'FD');
+        // 3. Minimalist 3-Column Label-over-Value Metadata Strip (matching PDF template)
+        const thirdW = contentWidth / 3;
+        const drawCleanMeta = (colIdx: number, rowY: number, label: string, value: string) => {
+            const x = margin + colIdx * thirdW;
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(6.8);
+            doc.setTextColor(107, 114, 128);
+            doc.text(label.toUpperCase(), x, rowY);
 
-        const halfW = contentWidth / 2;
-        doc.line(margin + halfW, currentY, margin + halfW, currentY + metaBoxHeight);
-        doc.line(margin, currentY + 5.5, pageWidth - margin, currentY + 5.5);
-        doc.line(margin, currentY + 11, pageWidth - margin, currentY + 11);
-
-        const drawMetaPair = (x: number, y: number, label: string, value: string, maxW: number) => {
             doc.setFont('helvetica', 'bold');
-            doc.setFontSize(7.5);
-            doc.setTextColor(71, 85, 105);
-            doc.text(label, x + 2.5, y);
-            const labelW = doc.getTextWidth(label) + 1.5;
-            doc.setFont('helvetica', 'bold');
-            doc.setTextColor(15, 23, 42);
-            const clipped = doc.splitTextToSize(value || '—', Math.max(10, maxW - labelW - 4))[0] || '—';
-            doc.text(clipped, x + 2.5 + labelW, y);
+            doc.setFontSize(8.5);
+            doc.setTextColor(17, 24, 39);
+            const clipped = doc.splitTextToSize(value || '—', thirdW - 4)[0] || '—';
+            doc.text(clipped, x, rowY + 4.2);
         };
 
-        drawMetaPair(margin, currentY + 3.8, 'Requirement Folder:', payload.requirement.title, halfW);
-        drawMetaPair(
-            margin + halfW,
-            currentY + 3.8,
-            'Academic Period:',
-            `${payload.requirement.academic_year} · ${payload.requirement.semester}`,
-            halfW
-        );
-        drawMetaPair(margin, currentY + 9.3, 'Category:', payload.requirement.category, halfW);
-        drawMetaPair(margin + halfW, currentY + 9.3, 'Submission Deadline:', payload.requirement.due_date, halfW);
-        drawMetaPair(margin, currentY + 14.8, 'Document Type:', payload.requirement.document_type, halfW);
-        drawMetaPair(margin + halfW, currentY + 14.8, 'Date Generated:', payload.generated_at, halfW);
-
-        currentY += metaBoxHeight + 3.5;
+        drawCleanMeta(0, currentY, 'Requirement', payload.requirement.title);
+        drawCleanMeta(1, currentY, 'Academic Period', `${payload.requirement.academic_year} | ${payload.requirement.semester}`);
+        drawCleanMeta(2, currentY, 'Submission Deadline', payload.requirement.due_date);
+        currentY += 7.5;
+        doc.setDrawColor(229, 231, 235);
+        doc.setLineWidth(0.25);
+        doc.line(margin, currentY, pageWidth - margin, currentY);
+        currentY += 4.5;
 
         // 4. Optional Compliance Summary Strip
         if (includeSummary) {
@@ -630,10 +620,10 @@ export function RequirementExportModal({
             currentY += kpiH + 4.5;
         }
 
-        // 5. Section Label & Formal Bordered Submissions Table
+        // 5. Section Label & Minimalist Institutional Table (matching PDF template)
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(8.5);
-        doc.setTextColor(11, 58, 103);
+        doc.setTextColor(17, 24, 39);
         doc.text('FACULTY SUBMISSION ROSTER', margin, currentY);
 
         const filterMetaParts: string[] = [];
@@ -692,28 +682,29 @@ export function RequirementExportModal({
             margin: { left: margin, right: margin, top: margin, bottom: 18 },
             head: tableHead,
             body: tableBody,
-            theme: 'grid',
+            theme: 'plain',
             styles: {
                 font: 'helvetica',
                 fontSize: resolvedColumns.length > 6 ? 7.5 : 8.5,
                 cellPadding: { top: hasBlankSignoffCol ? 3.4 : 2.6, right: 2.5, bottom: hasBlankSignoffCol ? 3.4 : 2.6, left: 2.5 },
-                textColor: [30, 41, 59],
-                lineColor: [203, 213, 225],
-                lineWidth: 0.2,
+                textColor: [31, 41, 55],
+                lineColor: [229, 231, 235],
+                lineWidth: { top: 0, right: 0, bottom: 0.2, left: 0 },
                 valign: 'middle',
                 overflow: 'linebreak',
             },
             headStyles: {
-                fillColor: [123, 17, 19],
-                textColor: [255, 255, 255],
+                fillColor: [243, 244, 246],
+                textColor: [17, 24, 39],
                 fontStyle: 'bold',
-                fontSize: resolvedColumns.length > 6 ? 7 : 8,
-                halign: 'center',
-                cellPadding: { top: 2.8, right: 2.5, bottom: 2.8, left: 2.5 },
-                lineColor: [123, 17, 19],
+                fontSize: resolvedColumns.length > 6 ? 7 : 7.8,
+                halign: 'left',
+                cellPadding: { top: 3, right: 2.5, bottom: 3, left: 2.5 },
+                lineColor: [17, 24, 39],
+                lineWidth: { top: 0.45, right: 0, bottom: 0.35, left: 0 },
             },
             alternateRowStyles: {
-                fillColor: [248, 250, 252],
+                fillColor: [249, 250, 251],
             },
             columnStyles,
             showHead: 'everyPage',
@@ -1059,11 +1050,17 @@ export function RequirementExportModal({
                                     <div className="flex flex-wrap items-center gap-1.5">
                                         <button
                                             type="button"
-                                            onClick={() => setSelectedColumns(DEFAULT_COLUMNS)}
+                                            onClick={() =>
+                                                setSelectedColumns(
+                                                    payload?.default_columns && payload.default_columns.length > 0
+                                                        ? payload.default_columns
+                                                        : DEFAULT_COLUMNS
+                                                )
+                                            }
                                             className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 transition hover:border-slate-300 hover:bg-slate-50"
                                         >
                                             <RotateCcw className="h-3 w-3" />
-                                            Default (3 cols)
+                                            Default ({payload?.default_columns?.length || DEFAULT_COLUMNS.length} cols)
                                         </button>
                                         <button
                                             type="button"
@@ -1922,119 +1919,110 @@ export function RequirementExportModal({
                                                         : 'w-[680px]'
                                                 )}
                                             >
-                                                {/* 1. Institutional / College Header matching Reference Mockup */}
-                                                <div className="flex items-center justify-center gap-4 border-b-2 border-[#7B1113] pb-3.5">
+                                                {/* 1. Minimalist Dual-Logo Institutional Masthead (matching PDF template) */}
+                                                <div className="flex items-center justify-between gap-4 border-b-[1.5px] border-[#111827] pb-3.5">
                                                     <img
                                                         src={payload.institution.logo_url || '/DSSC.jpg'}
                                                         alt="Institution Seal"
-                                                        className="h-12 w-12 shrink-0 rounded-full object-cover ring-1 ring-slate-200"
+                                                        className="h-12 w-12 shrink-0 rounded-full object-cover"
                                                     />
-                                                    <div className="border-l border-slate-300 pl-4 text-left leading-tight">
-                                                        <p className="text-lg font-black tracking-tight text-slate-900">
-                                                            Ascend{' '}
-                                                            <span className="text-[#0B3A67]">
-                                                                {payload.college.code || 'CIDS'}
-                                                            </span>
+                                                    <div className="text-center leading-tight">
+                                                        <p className="text-[9px] font-medium uppercase tracking-widest text-slate-500">
+                                                            REPUBLIC OF THE PHILIPPINES
                                                         </p>
-                                                        <p className="mt-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-600">
+                                                        <p className="mt-0.5 text-sm font-black uppercase tracking-tight text-[#111827]">
+                                                            {payload.institution.name}
+                                                        </p>
+                                                        <p className="text-[11px] font-extrabold uppercase tracking-wide text-[#111827]">
                                                             {payload.college.name}
                                                         </p>
+                                                        <p className="mt-0.5 text-[9px] text-slate-500">
+                                                            {payload.institution.address}
+                                                        </p>
                                                     </div>
-                                                    {payload.college.logo_url && (
+                                                    {payload.college.logo_url ? (
                                                         <img
                                                             src={payload.college.logo_url}
                                                             alt="College Seal"
-                                                            className="ml-auto hidden h-11 w-11 shrink-0 rounded-full object-cover ring-1 ring-slate-200 sm:block"
+                                                            className="h-12 w-12 shrink-0 rounded-full object-cover"
                                                         />
+                                                    ) : (
+                                                        <div className="h-12 w-12 shrink-0" />
                                                     )}
                                                 </div>
 
-                                                {/* 2. Editable Formal Document Heading */}
+                                                {/* 2. Editable Formal Document Heading & Scope Subtitle */}
                                                 <div className="mt-4 text-center">
                                                     <input
                                                         type="text"
                                                         value={documentTitle}
                                                         onChange={(e) => setDocumentTitle(e.target.value)}
                                                         aria-label="Formal Document Heading"
-                                                        className="w-full rounded px-2 py-0.5 text-center text-base font-black uppercase tracking-wide text-slate-900 transition hover:bg-slate-50 focus:bg-blue-50/50 focus:outline-none focus:ring-1 focus:ring-[#0B3A67]/40"
+                                                        className="w-full rounded px-2 py-0.5 text-center text-base font-black uppercase tracking-wide text-[#111827] transition hover:bg-slate-50 focus:bg-slate-100/70 focus:outline-none focus:ring-1 focus:ring-slate-400"
                                                     />
+                                                    <p className="mt-0.5 text-[11px] font-medium text-slate-500">
+                                                        {programFilter !== 'all'
+                                                            ? `Program-Level | ${programFilter}`
+                                                            : 'College-Wide | All Applicable Faculty'}
+                                                    </p>
                                                 </div>
 
-                                                {/* 3. Aligned 2-Column Metadata Block */}
-                                                <div className="mt-3.5 grid grid-cols-1 gap-x-6 gap-y-1 text-[11px] sm:grid-cols-2">
-                                                    <div className="space-y-1">
-                                                        <div className="grid grid-cols-12">
-                                                            <span className="col-span-5 font-bold text-slate-700">Academic Period</span>
-                                                            <span className="col-span-7 font-medium text-slate-800">
-                                                                : &nbsp;{payload.requirement.academic_year}, {payload.requirement.semester}
-                                                            </span>
-                                                        </div>
-                                                        <div className="grid grid-cols-12">
-                                                            <span className="col-span-5 font-bold text-slate-700">Requirement Name</span>
-                                                            <span className="col-span-7 font-medium text-slate-800">
-                                                                : &nbsp;{payload.requirement.title}
-                                                            </span>
-                                                        </div>
-                                                        <div className="grid grid-cols-12">
-                                                            <span className="col-span-5 font-bold text-slate-700">Generated At</span>
-                                                            <span className="col-span-7 font-medium text-slate-800">
-                                                                : &nbsp;{payload.generated_at}
-                                                            </span>
-                                                        </div>
+                                                {/* 3. Minimalist 3-Column Label-over-Value Metadata Strip */}
+                                                <div className="mt-4 grid grid-cols-1 gap-x-6 gap-y-2.5 border-b border-slate-200 pb-3 text-[11px] sm:grid-cols-3">
+                                                    <div>
+                                                        <p className="text-[9px] font-semibold uppercase tracking-wider text-slate-500">
+                                                            Requirement
+                                                        </p>
+                                                        <p className="mt-0.5 font-bold text-[#111827]">
+                                                            {payload.requirement.title}
+                                                        </p>
                                                     </div>
-                                                    <div className="space-y-1 sm:border-l sm:border-slate-200 sm:pl-5">
-                                                        <div className="grid grid-cols-12">
-                                                            <span className="col-span-5 font-bold text-slate-700">Submission Status</span>
-                                                            <span className="col-span-7 font-medium text-slate-800">
-                                                                : &nbsp;{statusFilterLabel}
-                                                            </span>
-                                                        </div>
-                                                        <div className="grid grid-cols-12">
-                                                            <span className="col-span-5 font-bold text-slate-700">Program</span>
-                                                            <span className="col-span-7 font-medium text-slate-800">
-                                                                : &nbsp;{programFilterLabel}
-                                                            </span>
-                                                        </div>
-                                                        <div className="grid grid-cols-12">
-                                                            <span className="col-span-5 font-bold text-slate-700">Deadline</span>
-                                                            <span className="col-span-7 font-medium text-slate-800">
-                                                                : &nbsp;{payload.requirement.due_date}
-                                                            </span>
-                                                        </div>
+                                                    <div>
+                                                        <p className="text-[9px] font-semibold uppercase tracking-wider text-slate-500">
+                                                            Academic Period
+                                                        </p>
+                                                        <p className="mt-0.5 font-bold text-[#111827]">
+                                                            {payload.requirement.academic_year} | {payload.requirement.semester}
+                                                        </p>
+                                                    </div>
+                                                    <div>
+                                                        <p className="text-[9px] font-semibold uppercase tracking-wider text-slate-500">
+                                                            Submission Deadline
+                                                        </p>
+                                                        <p className="mt-0.5 font-bold text-[#111827]">
+                                                            {payload.requirement.due_date}
+                                                        </p>
                                                     </div>
                                                 </div>
 
-                                                {/* 4. Compliance Summary Pill Bar (matching mockup) */}
+                                                {/* 4. Optional Compliance Summary Strip */}
                                                 {includeSummary && (
-                                                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#F1F5F9] px-3.5 py-2 text-[11px] font-bold text-slate-800 border border-slate-200/80">
-                                                        <span className="inline-flex items-center gap-1.5">
-                                                            <BarChart3 className="h-3.5 w-3.5 text-[#0B3A67]" />
-                                                            Compliance Summary: {filteredRows.length} faculty{' '}
-                                                            {filteredRows.length === 1 ? 'record' : 'records'}
+                                                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md bg-[#F9FAFB] px-3.5 py-2 text-[11px] font-semibold text-slate-700 border border-slate-200/80">
+                                                        <span className="inline-flex items-center gap-1.5 font-bold text-[#111827]">
+                                                            FACULTY SUBMISSION ROSTER ({filteredRows.length}{' '}
+                                                            {filteredRows.length === 1 ? 'record' : 'records'})
                                                         </span>
-                                                        <div className="flex items-center gap-4 border-l border-slate-300 pl-4">
-                                                            <span className="inline-flex items-center gap-1 text-emerald-700">
-                                                                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                                                                {submittedCountInView} Submitted
+                                                        <div className="flex items-center gap-4 text-[10px]">
+                                                            <span className="text-slate-700">
+                                                                <strong>{submittedCountInView}</strong> Submitted
                                                             </span>
-                                                            <span className="inline-flex items-center gap-1 text-rose-700">
-                                                                <XCircle className="h-3.5 w-3.5 text-rose-600" />
-                                                                {pendingCountInView} Pending
+                                                            <span className="text-slate-500">
+                                                                <strong>{pendingCountInView}</strong> Not Submitted
                                                             </span>
                                                         </div>
                                                     </div>
                                                 )}
 
-                                                {/* 5. Maroon Header Submission Table with Inline Cell Editing */}
-                                                <div className="mt-3.5 overflow-x-auto rounded-sm border border-slate-300">
+                                                {/* 5. Minimalist Light-Gray Header Submission Table with Inline Cell Editing */}
+                                                <div className="mt-3 overflow-x-auto border-t-[1.5px] border-b border-t-[#111827] border-b-slate-400">
                                                     <table className="w-full border-collapse text-left text-[11px]">
                                                         <thead>
-                                                            <tr className="bg-[#7B1113] text-white">
+                                                            <tr className="border-b border-[#374151] bg-[#F3F4F6] text-[#111827]">
                                                                 {resolvedColumns.map((col) => (
                                                                     <th
                                                                         key={col.key}
                                                                         className={cn(
-                                                                            'border-r border-white/20 px-2.5 py-2 text-[10px] font-bold tracking-wide last:border-r-0',
+                                                                            'px-2.5 py-2 text-[10px] font-bold uppercase tracking-wide',
                                                                             col.align === 'center' && 'text-center',
                                                                             col.align === 'right' && 'text-right'
                                                                         )}
@@ -2042,7 +2030,7 @@ export function RequirementExportModal({
                                                                         <span className="inline-flex items-center gap-1">
                                                                             {col.label}
                                                                             {isColumnInlineEditable(col) && (
-                                                                                <Pencil className="h-2.5 w-2.5 opacity-60" />
+                                                                                <Pencil className="h-2.5 w-2.5 opacity-50" />
                                                                             )}
                                                                         </span>
                                                                     </th>
@@ -2056,7 +2044,7 @@ export function RequirementExportModal({
                                                                     return (
                                                                         <tr
                                                                             key={row.id}
-                                                                            className={idx % 2 === 1 ? 'bg-slate-50/70' : 'bg-white'}
+                                                                            className={idx % 2 === 1 ? 'bg-[#F9FAFB]' : 'bg-white'}
                                                                         >
                                                                             {resolvedColumns.map((col) => {
                                                                                 const val = resolveCellValue(row, col, absoluteIndex);

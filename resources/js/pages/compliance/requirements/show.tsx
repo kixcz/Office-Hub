@@ -56,6 +56,12 @@ import { useForm } from '@inertiajs/react';
 import { Input } from '@/components/ui/input';
 import { DeleteConfirmDialog } from '@/components/delete-confirm-dialog';
 import { RequirementExportModal } from '@/components/compliance/requirement-export-modal';
+import {
+    CreateRequirementWizardModal,
+    type WizardAcademicPeriodOption,
+    type WizardFacultyOption,
+    type WizardQmsDocumentOption,
+} from '@/components/compliance/create-requirement-wizard-modal';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import {
@@ -183,9 +189,12 @@ interface RequirementDetail {
     semester: string;
     due_date: string;
     due_date_raw: string;
+    due_date_input?: string;
     countdown_label: string;
     status: string;
     health_indicator: string;
+    reviewer_id?: number | null;
+    approver_id?: number | null;
     reviewer_name: string;
     approver_name?: string;
     required_file_types: string;
@@ -195,6 +204,7 @@ interface RequirementDetail {
     submission_instructions?: string | null;
     template_file_name?: string | null;
     template_url?: string | null;
+    qms_document_id?: number | null;
     qms_document_code?: string | null;
     qms_revision_number?: string | null;
     allow_multiple_files: boolean;
@@ -204,7 +214,20 @@ interface RequirementDetail {
     open_date?: string;
     program_id?: number | null;
     applicable_programs?: number[];
+    target_faculty_ids?: number[];
     college_id?: number | null;
+    classification?: string;
+    employment_classifications?: string[];
+    exclude_study_leave?: boolean;
+    allow_late_submissions?: boolean;
+    allow_revisions?: boolean;
+    allow_bulk_submissions?: boolean;
+    automated_reminders?: boolean;
+    notify_days_before_due?: number;
+    loading_sync_enabled?: boolean;
+    approval_workflow?: string;
+    assigned_reviewer_ids?: number[];
+    assigned_reviewer_names?: string[];
 }
 
 interface ProgramItem {
@@ -249,7 +272,10 @@ interface Props {
     };
     flaggedReconciliationCount?: number;
     availableCourses?: { code: string; title: string }[];
+    academicPeriods?: WizardAcademicPeriodOption[];
+    qmsDocuments?: WizardQmsDocumentOption[];
     programs: ProgramItem[];
+    faculties?: WizardFacultyOption[];
     activityLogs: AuditLogItem[];
     reviewers: { id: number; name: string; email: string }[];
 }
@@ -262,7 +288,10 @@ export default function RequirementFolderShow({
     kpis,
     flaggedReconciliationCount = 0,
     availableCourses = [],
+    academicPeriods = [],
+    qmsDocuments = [],
     programs = [],
+    faculties = [],
     activityLogs = [],
     reviewers = [],
 }: Props) {
@@ -2002,13 +2031,13 @@ export default function RequirementFolderShow({
                                     Requirement Folder Configuration
                                 </h2>
                                 <p className="text-xs text-zinc-500 font-medium">
-                                    Configure metadata, faculty eligibility, submission rules, reviewers, and reminders.
+                                    Configure general info, submission scope, faculty eligibility, file policies, approval workflow, and ISO document control.
                                 </p>
                             </div>
                             <div className="flex items-center gap-2">
                                 <Button
                                     onClick={() => setIsEditFolderOpen(true)}
-                                    className="bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold px-4 py-2 rounded-xl flex items-center gap-1.5"
+                                    className="bg-gradient-to-r from-[#0B3A67] to-[#7B1113] hover:opacity-95 text-white text-xs font-bold px-4 py-2 rounded-xl flex items-center gap-1.5 cursor-pointer shadow-xs"
                                 >
                                     <Edit className="w-3.5 h-3.5" />
                                     Edit Configuration
@@ -2016,7 +2045,7 @@ export default function RequirementFolderShow({
                                 <Button
                                     variant="outline"
                                     onClick={handleDeleteRequirement}
-                                    className="border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-bold px-4 py-2 rounded-xl flex items-center gap-1.5"
+                                    className="border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-bold px-4 py-2 rounded-xl flex items-center gap-1.5 cursor-pointer"
                                 >
                                     <Trash2 className="w-3.5 h-3.5" />
                                     Delete Folder
@@ -2024,58 +2053,184 @@ export default function RequirementFolderShow({
                             </div>
                         </div>
 
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                            <div className="flex flex-col gap-4 p-5 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-850">
-                                <h3 className="text-xs font-black uppercase tracking-wider text-zinc-700 dark:text-zinc-300 flex items-center gap-2">
-                                    <SlidersHorizontal className="w-4 h-4 text-amber-500" />
-                                    Submission & File Rules
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                            {/* Card 1: General Info & Academic Context */}
+                            <div className="flex flex-col gap-3.5 p-5 rounded-2xl border border-slate-200/80 dark:border-zinc-800 bg-slate-50/50 dark:bg-zinc-850">
+                                <h3 className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-zinc-300 flex items-center gap-2">
+                                    <FileText className="w-4 h-4 text-[#0B3A67]" />
+                                    General Information &amp; Academic Context
                                 </h3>
                                 <div className="flex flex-col gap-2 text-xs">
-                                    <div className="flex justify-between py-1 border-b border-zinc-200/60">
-                                        <span className="text-zinc-500">Allowed File Types</span>
-                                        <span className="font-bold">{requirement.required_file_types || 'pdf,docx,xlsx'}</span>
+                                    <div className="flex justify-between py-1 border-b border-slate-200/60">
+                                        <span className="text-slate-500">Document Code / Category</span>
+                                        <span className="font-bold text-slate-800">{requirement.document_type} · {requirement.category}</span>
                                     </div>
-                                    <div className="flex justify-between py-1 border-b border-zinc-200/60">
-                                        <span className="text-zinc-500">Multiple Files Allowed</span>
-                                        <span className="font-bold">{requirement.allow_multiple_files ? 'Yes' : 'No'}</span>
-                                    </div>
-                                    <div className="flex justify-between py-1 border-b border-zinc-200/60">
-                                        <span className="text-zinc-500">Naming Convention</span>
-                                        <span className="font-mono font-bold text-[11px] text-amber-700">
-                                            {requirement.naming_convention || 'TOS_TQ_[Course]_[LastName]'}
+                                    <div className="flex justify-between py-1 border-b border-slate-200/60">
+                                        <span className="text-slate-500">Academic Term &amp; Period</span>
+                                        <span className="font-bold text-slate-800">
+                                            {requirement.academic_year} · {requirement.semester}
+                                            {requirement.exam_period ? ` (${requirement.exam_period})` : ''}
                                         </span>
                                     </div>
-                                    <div className="flex justify-between py-1 border-b border-zinc-200/60">
-                                        <span className="text-zinc-500">Grace Period</span>
-                                        <span className="font-bold">
-                                            {Math.trunc(Number(requirement.grace_period_days ?? 0))}{' '}
-                                            {Math.trunc(Number(requirement.grace_period_days ?? 0)) === 1 ? 'Day' : 'Days'}
+                                    <div className="flex justify-between py-1 border-b border-slate-200/60">
+                                        <span className="text-slate-500">Classification</span>
+                                        <span className={cn(
+                                            'rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase',
+                                            requirement.classification === 'optional'
+                                                ? 'bg-blue-50 text-blue-700'
+                                                : 'bg-[#7B1113]/10 text-[#7B1113]'
+                                        )}>
+                                            {requirement.classification === 'optional' ? 'Optional' : 'Mandatory'}
+                                        </span>
+                                    </div>
+                                    <div className="flex justify-between py-1 border-b border-slate-200/60">
+                                        <span className="text-slate-500">Deadline &amp; Grace Period</span>
+                                        <span className="font-bold text-slate-800">
+                                            {requirement.due_date} ({Math.trunc(Number(requirement.grace_period_days ?? 0))} {Math.trunc(Number(requirement.grace_period_days ?? 0)) === 1 ? 'day' : 'days'} grace)
+                                        </span>
+                                    </div>
+                                    <div className="flex justify-between py-1">
+                                        <span className="text-slate-500">Folder Status</span>
+                                        <span className="font-bold text-emerald-600">{requirement.status}</span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Card 2: Submission Scope & Applicability */}
+                            <div className="flex flex-col gap-3.5 p-5 rounded-2xl border border-slate-200/80 dark:border-zinc-800 bg-slate-50/50 dark:bg-zinc-850">
+                                <h3 className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-zinc-300 flex items-center gap-2">
+                                    <Layers className="w-4 h-4 text-[#7B1113]" />
+                                    Submission Scope &amp; Applicability
+                                </h3>
+                                <div className="flex flex-col gap-2 text-xs">
+                                    <div className="flex justify-between py-1 border-b border-slate-200/60">
+                                        <span className="text-slate-500">Submission Scope Level</span>
+                                        <span className="rounded-full bg-[#0B3A67]/10 px-2.5 py-0.5 text-[11px] font-extrabold text-[#0B3A67]">
+                                            {requirement.scope_label || 'Per Faculty'}
+                                        </span>
+                                    </div>
+                                    <div className="flex justify-between py-1 border-b border-slate-200/60">
+                                        <span className="text-slate-500">Applicable Programs</span>
+                                        <span className="font-bold text-slate-800">
+                                            {requirement.applicable_programs && requirement.applicable_programs.length > 0
+                                                ? programs
+                                                      .filter((p) => requirement.applicable_programs?.includes(p.id))
+                                                      .map((p) => p.code)
+                                                      .join(', ') || `${requirement.applicable_programs.length} selected`
+                                                : 'All College Programs'}
+                                        </span>
+                                    </div>
+                                    <div className="flex justify-between py-1 border-b border-slate-200/60">
+                                        <span className="text-slate-500">Employment Classifications</span>
+                                        <span className="font-bold text-slate-800">
+                                            {requirement.employment_classifications && requirement.employment_classifications.length > 0
+                                                ? requirement.employment_classifications.join(', ')
+                                                : 'All Active Faculty'}
+                                        </span>
+                                    </div>
+                                    <div className="flex justify-between py-1 border-b border-slate-200/60">
+                                        <span className="text-slate-500">Exclude Study Leave</span>
+                                        <span className="font-bold text-slate-800">
+                                            {requirement.exclude_study_leave === false ? 'No (Included)' : 'Yes (Excluded)'}
+                                        </span>
+                                    </div>
+                                    <div className="flex justify-between py-1">
+                                        <span className="text-slate-500">Auto Faculty Loading Sync</span>
+                                        <span className="font-bold text-emerald-600">
+                                            {requirement.loading_sync_enabled === false ? 'Disabled' : 'Enabled'}
                                         </span>
                                     </div>
                                 </div>
                             </div>
 
-                            <div className="flex flex-col gap-4 p-5 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-850">
-                                <h3 className="text-xs font-black uppercase tracking-wider text-zinc-700 dark:text-zinc-300 flex items-center gap-2">
-                                    <UserCheck className="w-4 h-4 text-emerald-500" />
-                                    Reviewer & Resubmission Policies
+                            {/* Card 3: Submission & File Rules */}
+                            <div className="flex flex-col gap-3.5 p-5 rounded-2xl border border-slate-200/80 dark:border-zinc-800 bg-slate-50/50 dark:bg-zinc-850">
+                                <h3 className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-zinc-300 flex items-center gap-2">
+                                    <SlidersHorizontal className="w-4 h-4 text-amber-500" />
+                                    Submission &amp; File Rules
                                 </h3>
                                 <div className="flex flex-col gap-2 text-xs">
-                                    <div className="flex justify-between py-1 border-b border-zinc-200/60">
-                                        <span className="text-zinc-500">Designated Reviewer</span>
-                                        <span className="font-bold">{requirement.reviewer_name}</span>
+                                    <div className="flex justify-between py-1 border-b border-slate-200/60">
+                                        <span className="text-slate-500">Accepted File Formats</span>
+                                        <span className="font-bold uppercase text-slate-800">{requirement.required_file_types || 'pdf,docx'}</span>
                                     </div>
-                                    <div className="flex justify-between py-1 border-b border-zinc-200/60">
-                                        <span className="text-zinc-500">Resubmission Policy</span>
-                                        <span className="font-bold">Allowed with Version Retention</span>
+                                    <div className="flex justify-between py-1 border-b border-slate-200/60">
+                                        <span className="text-slate-500">Maximum File Size</span>
+                                        <span className="font-bold text-slate-800">{requirement.max_file_size_mb ?? 25} MB</span>
                                     </div>
-                                    <div className="flex justify-between py-1 border-b border-zinc-200/60">
-                                        <span className="text-zinc-500">Automated Reminders</span>
-                                        <span className="font-bold text-emerald-600">Active (3 days before due)</span>
+                                    <div className="flex justify-between py-1 border-b border-slate-200/60">
+                                        <span className="text-slate-500">Naming Convention</span>
+                                        <span className="font-mono font-bold text-[11px] text-[#0B3A67]">
+                                            {requirement.naming_convention || 'Not enforced'}
+                                        </span>
                                     </div>
-                                    <div className="flex justify-between py-1 border-b border-zinc-200/60">
-                                        <span className="text-zinc-500">Folder Status</span>
-                                        <span className="font-bold text-emerald-600">{requirement.status}</span>
+                                    <div className="flex justify-between py-1 border-b border-slate-200/60">
+                                        <span className="text-slate-500">Late / Revisions / Bulk Upload</span>
+                                        <span className="font-bold text-slate-800">
+                                            {requirement.allow_late_submissions === false ? 'No Late' : 'Late OK'} ·{' '}
+                                            {requirement.allow_revisions === false ? 'No Revisions' : 'Revisions OK'} ·{' '}
+                                            {requirement.allow_bulk_submissions === false ? 'Single Only' : 'Bulk OK'}
+                                        </span>
+                                    </div>
+                                    <div className="flex justify-between py-1">
+                                        <span className="text-slate-500">Document Template</span>
+                                        <span className="font-bold text-slate-800">
+                                            {requirement.template_file_name || 'None attached'}
+                                        </span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Card 4: Reviewer, Approval & ISO Policies */}
+                            <div className="flex flex-col gap-3.5 p-5 rounded-2xl border border-slate-200/80 dark:border-zinc-800 bg-slate-50/50 dark:bg-zinc-850">
+                                <h3 className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-zinc-300 flex items-center gap-2">
+                                    <UserCheck className="w-4 h-4 text-emerald-600" />
+                                    Reviewer, Approval &amp; ISO Control
+                                </h3>
+                                <div className="flex flex-col gap-2 text-xs">
+                                    <div className="flex justify-between py-1 border-b border-slate-200/60">
+                                        <span className="text-slate-500">Assigned Reviewers / Checkers</span>
+                                        <span className="font-bold text-slate-800 text-right">
+                                            {requirement.assigned_reviewer_names && requirement.assigned_reviewer_names.length > 0
+                                                ? requirement.assigned_reviewer_names.join(', ')
+                                                : requirement.reviewer_name}
+                                        </span>
+                                    </div>
+                                    <div className="flex justify-between py-1 border-b border-slate-200/60">
+                                        <span className="text-slate-500">Primary Reviewer / Approver</span>
+                                        <span className="font-bold text-slate-800">
+                                            {requirement.reviewer_name} / {requirement.approver_name || requirement.reviewer_name}
+                                        </span>
+                                    </div>
+                                    <div className="flex justify-between py-1 border-b border-slate-200/60">
+                                        <span className="text-slate-500">Approval Workflow</span>
+                                        <span className="font-bold text-slate-800">
+                                            {requirement.requires_approval === false
+                                                ? 'No Approval Required'
+                                                : requirement.approval_workflow === 'sequential_ph_then_dean'
+                                                ? 'Sequential (Program Head → Dean)'
+                                                : requirement.approval_workflow === 'single_dean'
+                                                ? 'Single-Level (College Dean)'
+                                                : requirement.approval_workflow === 'custom'
+                                                ? 'Custom Reviewer & Approver'
+                                                : 'Single-Level (Program Head)'}
+                                        </span>
+                                    </div>
+                                    <div className="flex justify-between py-1 border-b border-slate-200/60">
+                                        <span className="text-slate-500">ISO Document Control</span>
+                                        <span className="font-bold text-slate-800">
+                                            {requirement.qms_document_code
+                                                ? `${requirement.qms_document_code} (${requirement.qms_revision_number || 'Rev 00'})`
+                                                : 'Not linked'}
+                                        </span>
+                                    </div>
+                                    <div className="flex justify-between py-1">
+                                        <span className="text-slate-500">Automated Reminders</span>
+                                        <span className="font-bold text-emerald-600">
+                                            {requirement.automated_reminders === false
+                                                ? 'Disabled'
+                                                : `Active (${requirement.notify_days_before_due ?? 3} days before due)`}
+                                        </span>
                                     </div>
                                 </div>
                             </div>
@@ -3076,271 +3231,17 @@ export default function RequirementFolderShow({
                     </DialogContent>
                 </Dialog>
 
-                {/* Edit Requirement Folder Modal */}
-                <Dialog open={isEditFolderOpen} onOpenChange={setIsEditFolderOpen}>
-                    <DialogContent className="max-w-xl bg-white dark:bg-zinc-900 rounded-3xl p-6">
-                        <DialogHeader>
-                            <DialogTitle className="text-lg font-black text-zinc-900 dark:text-zinc-50 flex items-center gap-2">
-                                <Edit className="w-5 h-5 text-amber-500" />
-                                Edit Requirement Folder
-                            </DialogTitle>
-                            <DialogDescription className="text-xs text-zinc-500">
-                                Update the folder metadata, submission deadlines, instructions, and target audience.
-                            </DialogDescription>
-                        </DialogHeader>
-
-                        <form onSubmit={handleEditFolderSubmit} className="flex flex-col gap-4 mt-2">
-                            <div className="flex flex-col gap-1.5">
-                                <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                    Requirement Title *
-                                </label>
-                                <input
-                                    type="text"
-                                    value={editData.title}
-                                    onChange={(e) => setEditData('title', e.target.value)}
-                                    required
-                                    placeholder="e.g., Table of Specifications & Test Questions (Midterm)"
-                                    className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-amber-500/20"
-                                />
-                                {editErrors.title && (
-                                    <span className="text-[11px] text-rose-500 font-bold">{editErrors.title}</span>
-                                )}
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-4">
-                                <div className="flex flex-col gap-1.5">
-                                    <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                        Document Type / Code *
-                                    </label>
-                                    <input
-                                        type="text"
-                                        value={editData.document_type}
-                                        onChange={(e) => setEditData('document_type', e.target.value)}
-                                        required
-                                        placeholder="e.g. TOS_TQ, SYLLABUS"
-                                        className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-medium focus:outline-none"
-                                    />
-                                    {editErrors.document_type && (
-                                        <span className="text-[11px] text-rose-500 font-bold">{editErrors.document_type}</span>
-                                    )}
-                                </div>
-
-                                <div className="flex flex-col gap-1.5">
-                                    <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                        Category *
-                                    </label>
-                                    <select
-                                        value={editData.category}
-                                        onChange={(e) => setEditData('category', e.target.value)}
-                                        className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-medium focus:outline-none"
-                                    >
-                                        <option value="Instructional / Academic">Instructional / Academic</option>
-                                        <option value="Research & Development">Research & Development</option>
-                                        <option value="Extension & Community">Extension & Community</option>
-                                        <option value="Administrative Compliance">Administrative Compliance</option>
-                                        <option value="Accreditation / Quality Assurance">Accreditation / Quality Assurance</option>
-                                    </select>
-                                </div>
-                            </div>
-
-                            <div className="flex flex-col gap-1.5">
-                                <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                    Description & Instructions
-                                </label>
-                                <textarea
-                                    value={editData.description}
-                                    onChange={(e) => setEditData('description', e.target.value)}
-                                    rows={2}
-                                    placeholder="Submission instructions and guidelines for faculty submitters..."
-                                    className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-medium focus:outline-none resize-none"
-                                />
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-4">
-                                <div className="flex flex-col gap-1.5">
-                                    <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                        Open Date & Time
-                                    </label>
-                                    <input
-                                        type="datetime-local"
-                                        value={editData.open_date}
-                                        onChange={(e) => setEditData('open_date', e.target.value)}
-                                        className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-medium focus:outline-none"
-                                    />
-                                </div>
-
-                                <div className="flex flex-col gap-1.5">
-                                    <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                        Due Date & Time *
-                                    </label>
-                                    <input
-                                        type="datetime-local"
-                                        value={editData.due_date}
-                                        onChange={(e) => setEditData('due_date', e.target.value)}
-                                        required
-                                        className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-medium focus:outline-none"
-                                    />
-                                    {editErrors.due_date && (
-                                        <span className="text-[11px] text-rose-500 font-bold">{editErrors.due_date}</span>
-                                    )}
-                                </div>
-                            </div>
-
-                            <div className="grid grid-cols-3 gap-3">
-                                <div className="flex flex-col gap-1.5">
-                                    <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                        Allowed File Types
-                                    </label>
-                                    <input
-                                        type="text"
-                                        value={editData.required_file_types}
-                                        onChange={(e) => setEditData('required_file_types', e.target.value)}
-                                        placeholder="pdf,docx,xlsx"
-                                        className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-medium focus:outline-none"
-                                    />
-                                </div>
-
-                                <div className="flex flex-col gap-1.5">
-                                    <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                        Grace Period (Days)
-                                    </label>
-                                    <input
-                                        type="number"
-                                        min="0"
-                                        max="30"
-                                        value={editData.grace_period_days}
-                                        onChange={(e) => setEditData('grace_period_days', parseInt(e.target.value) || 0)}
-                                        className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-medium focus:outline-none"
-                                    />
-                                </div>
-
-                                <div className="flex flex-col gap-1.5">
-                                    <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                        Folder Status
-                                    </label>
-                                    <select
-                                        value={editData.status}
-                                        onChange={(e) => setEditData('status', e.target.value)}
-                                        className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-medium focus:outline-none"
-                                    >
-                                        <option value="draft">Draft</option>
-                                        <option value="open">Open</option>
-                                        <option value="closed">Closed</option>
-                                        <option value="archived">Archived</option>
-                                    </select>
-                                </div>
-                            </div>
-
-                            <div className="flex flex-col gap-1.5">
-                                <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                    Applicable Programs (Multiple Select)
-                                </label>
-                                <div className="p-2.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50/70 dark:bg-zinc-800/60 flex flex-col gap-2 max-h-36 overflow-y-auto">
-                                    <div className="flex items-center gap-2 pb-1.5 border-b border-zinc-200/80 dark:border-zinc-700">
-                                        <input
-                                            type="checkbox"
-                                            id="edit_show_prog_all"
-                                            checked={editData.applicable_programs.length === 0}
-                                            onChange={(e) => {
-                                                if (e.target.checked) {
-                                                    setEditData((prev) => ({ ...prev, applicable_programs: [], program_id: 'all' }));
-                                                }
-                                            }}
-                                            className="rounded border-zinc-300 text-amber-600 focus:ring-amber-500 h-3.5 w-3.5"
-                                        />
-                                        <label
-                                            htmlFor="edit_show_prog_all"
-                                            className="text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer select-none"
-                                        >
-                                            All College Programs
-                                        </label>
-                                    </div>
-                                    {programs.map((p) => {
-                                        const isChecked = editData.applicable_programs.includes(p.id);
-                                        return (
-                                            <div key={p.id} className="flex items-center gap-2">
-                                                <input
-                                                    type="checkbox"
-                                                    id={`edit_show_prog_${p.id}`}
-                                                    checked={isChecked}
-                                                    onChange={(e) => {
-                                                        let next = isChecked
-                                                            ? editData.applicable_programs.filter((id) => id !== p.id)
-                                                            : [...editData.applicable_programs, p.id];
-                                                        setEditData((prev) => ({
-                                                            ...prev,
-                                                            applicable_programs: next,
-                                                            program_id: next.length === 1 ? String(next[0]) : 'all',
-                                                        }));
-                                                    }}
-                                                    className="rounded border-zinc-300 text-amber-600 focus:ring-amber-500 h-3.5 w-3.5"
-                                                />
-                                                <label
-                                                    htmlFor={`edit_show_prog_${p.id}`}
-                                                    className="text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer select-none flex items-center justify-between w-full"
-                                                >
-                                                    <span className="font-bold">{p.code}</span>
-                                                    <span className="text-[10px] text-zinc-400 truncate max-w-[200px]">{p.name}</span>
-                                                </label>
-                                            </div>
-                                        );
-                                    })}
-                                </div>
-                                <p className="text-[10px] text-zinc-400">
-                                    Select specific programs within your college to restrict requirement assignment.
-                                </p>
-                            </div>
-
-                            <div className="flex flex-col gap-1.5">
-                                <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                                    File Naming Convention
-                                </label>
-                                <input
-                                    type="text"
-                                    value={editData.naming_convention}
-                                    onChange={(e) => setEditData('naming_convention', e.target.value)}
-                                    placeholder="e.g. TOS_TQ_[LastName]_[Course]"
-                                    className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-mono focus:outline-none"
-                                />
-                            </div>
-
-                            <div className="flex items-center gap-2 pt-1">
-                                <input
-                                    type="checkbox"
-                                    id="edit_allow_multiple_files_show"
-                                    checked={editData.allow_multiple_files}
-                                    onChange={(e) => setEditData('allow_multiple_files', e.target.checked)}
-                                    className="rounded border-zinc-300 text-amber-600 focus:ring-amber-500 h-4 w-4"
-                                />
-                                <label
-                                    htmlFor="edit_allow_multiple_files_show"
-                                    className="text-xs font-medium text-zinc-700 dark:text-zinc-300 select-none cursor-pointer"
-                                >
-                                    Allow multiple file uploads for this requirement
-                                </label>
-                            </div>
-
-                            <DialogFooter className="mt-4 gap-2">
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    onClick={() => setIsEditFolderOpen(false)}
-                                    className="rounded-xl text-xs font-bold"
-                                >
-                                    Cancel
-                                </Button>
-                                <Button
-                                    type="submit"
-                                    disabled={editProcessing}
-                                    className="bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-xl text-xs px-5 flex items-center gap-1.5"
-                                >
-                                    {editProcessing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                                    Save Changes
-                                </Button>
-                            </DialogFooter>
-                        </form>
-                    </DialogContent>
-                </Dialog>
+                {/* Edit Requirement Folder Configuration Wizard (Full 4-Step Configuration) */}
+                <CreateRequirementWizardModal
+                    open={isEditFolderOpen}
+                    onOpenChange={setIsEditFolderOpen}
+                    programs={programs}
+                    faculties={faculties}
+                    academicPeriods={academicPeriods}
+                    qmsDocuments={qmsDocuments}
+                    reviewers={reviewers}
+                    initialRequirement={requirement}
+                />
 
                 {/* Delete Requirement Confirmation Modal */}
                 <DeleteConfirmDialog

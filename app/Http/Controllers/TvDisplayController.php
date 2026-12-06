@@ -7,6 +7,7 @@ use App\Models\Activity;
 use App\Models\Announcement;
 use App\Models\College;
 use App\Models\CustomContentSlide;
+use App\Models\ExamSchedule;
 use App\Models\Faculty;
 use App\Models\FacultyAttendance;
 use App\Models\FacultyAttendanceSummary;
@@ -25,7 +26,9 @@ use App\Models\TvDevice;
 use App\Models\TvSetting;
 use App\Models\TvSlide;
 use App\Services\PortalContextService;
+use App\Services\Tv\ExamWeekBannerService;
 use Carbon\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -1464,6 +1467,8 @@ class TvDisplayController extends Controller
                 'active_instructors' => $formattedSchedules->pluck('instructor')->unique()->count(),
             ],
             'last_updated' => $scheduleNow->format('M d, Y g:i A'),
+            'exam_week_banner' => app(ExamWeekBannerService::class)->resolveForDisplay($collegeId ? (int) $collegeId : null),
+            'exam_week_banner' => app(ExamWeekBannerService::class)->resolveForDisplay($collegeId ? (int) $collegeId : null),
         ];
 
         // Data for Slide 9 (Compliance Tracker) - Scoped to College Programs
@@ -1775,10 +1780,87 @@ class TvDisplayController extends Controller
             ],
         ];
 
+        // Dedicated Exam Monitoring Slide Data (strictly scoped to this college)
+        $examCollegeProgramIds = $collegeId
+            ? Program::where('college_id', $collegeId)->pluck('id')->all()
+            : [];
+        $examRows = ExamSchedule::with(['faculty:id,first_name,last_name,program_id', 'program:id,code,name'])
+            ->when(! empty($examCollegeProgramIds), function ($q) use ($examCollegeProgramIds) {
+                $q->where(function ($sq) use ($examCollegeProgramIds) {
+                    $sq->whereIn('program_id', $examCollegeProgramIds)
+                        ->orWhereHas('faculty', fn ($fq) => $fq->whereIn('program_id', $examCollegeProgramIds));
+                });
+            })
+            ->orderBy('exam_date')
+            ->orderBy('start_time')
+            ->get();
+
+        $sameAsRegularFlag = TvSetting::where('key', 'exam_schedule_same_as_regular_college_'.($collegeId ?: 0))->value('value') === '1'
+            || $examRows->contains(fn ($e) => str_contains(strtolower((string) $e->notes), 'same as regular'));
+
+        $todayStr = Carbon::now('Asia/Manila')->toDateString();
+        $examMonitoringSlideData = [
+            'is_same_as_regular' => $sameAsRegularFlag,
+            'header_label' => $sameAsRegularFlag ? 'Same as Regular Faculty Schedule' : null,
+            'college_code' => $targetCollegeCode ?? 'CIDS',
+            'kpis' => [
+                'total_exams' => $examRows->count(),
+                'scheduled_today' => $examRows->filter(fn ($e) => $e->exam_date && Carbon::parse($e->exam_date)->toDateString() === $todayStr)->count(),
+                'conducted' => $examRows->where('status', 'Conducted')->count(),
+                'awaiting_confirmation' => $examRows->where('status', 'Awaiting Confirmation')->count(),
+            ],
+            'exams' => $examRows->map(function ($e) use ($todayStr): array {
+                $nowManila = Carbon::now('Asia/Manila');
+                $startStr = $e->start_time ? Carbon::parse($e->start_time)->format('g:i A') : '';
+                $endStr = $e->end_time ? Carbon::parse($e->end_time)->format('g:i A') : '';
+                $examDateStr = $e->exam_date ? Carbon::parse($e->exam_date)->toDateString() : null;
+                $isToday = $examDateStr === $todayStr;
+                $isInSession = false;
+                if ($isToday && $e->start_time && $e->end_time) {
+                    $startAt = Carbon::parse($examDateStr.' '.$e->start_time, 'Asia/Manila');
+                    $endAt = Carbon::parse($examDateStr.' '.$e->end_time, 'Asia/Manila');
+                    $isInSession = $nowManila->between($startAt, $endAt);
+                }
+
+                return [
+                    'id' => $e->id,
+                    'exam_date' => $examDateStr,
+                    'exam_date_label' => $e->exam_date ? Carbon::parse($e->exam_date)->format('M j, Y (D)') : 'TBD',
+                    'time_range' => ($startStr && $endStr) ? "{$startStr} – {$endStr}" : ($startStr ?: 'TBD'),
+                    'course_code' => $e->course_code ?: 'COURSE',
+                    'course_title' => $e->course_title ?: '',
+                    'section' => $e->section ?: 'General',
+                    'program_code' => $e->program?->code ?? '—',
+                    'room_name' => $e->room_name ?: 'TBA',
+                    'faculty_name' => $e->faculty ? trim("{$e->faculty->first_name} {$e->faculty->last_name}") : ($e->proctor_name ?: 'TBA'),
+                    'faculty_avatar' => $e->faculty?->photo_url,
+                    'exam_type' => $e->exam_type ?: 'Exam',
+                    'component_type' => $e->component_type ?: null,
+                    'status' => $e->status ?: 'Scheduled',
+                    'is_today' => $isToday,
+                    'is_in_session' => $isInSession,
+                ];
+            })->values()->all(),
+            'exam_week_banner' => app(ExamWeekBannerService::class)->resolveForDisplay($collegeId ? (int) $collegeId : null),
+        ];
+
+        // Ensure dedicated Exam Monitoring slide is in the active slide rotation
+        if ($slides instanceof Collection && ! $slides->contains(fn ($s) => ($s['type'] ?? $s->type ?? '') === 'Exam Monitoring')) {
+            $slides = $slides->push([
+                'id' => 9901,
+                'title' => 'Exam Monitoring',
+                'type' => 'Exam Monitoring',
+                'duration_seconds' => 18,
+                'is_active' => true,
+                'order' => 99,
+            ]);
+        }
+
         return [
             'settings' => $settings,
             'slides' => $slides,
             'data' => [
+                'exam_monitoring' => $examMonitoringSlideData,
                 'slide1' => [
                     'announcements' => $activeAnnouncements,
                     'todays_schedule' => $todaysSchedule,

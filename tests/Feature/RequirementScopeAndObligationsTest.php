@@ -506,3 +506,73 @@ test('wizard preview-publication calculates live DB obligations and draft save d
         ->and(Submission::where('requirement_id', $draft->id)->count())->toBe(2)
         ->and($facultyUser->fresh()->notifications)->toHaveCount(1);
 });
+
+test('updating requirement configuration from wizard persists scope, policies, and assigned reviewers', function () {
+    [$admin, $assignment, $college, $program, $period, $faculty, $facultyUser] = makeScopeTestContext();
+
+    $secA = Section::create(['academic_period_id' => $period->id, 'program_id' => $program->id, 'code' => 'BSIT 3A', 'year_level' => 3]);
+    $course1 = Course::create(['code' => 'IT 501', 'title' => 'Cloud Systems', 'units' => 3, 'program_id' => $program->id]);
+    $course2 = Course::create(['code' => 'IT 502', 'title' => 'DevOps', 'units' => 3, 'program_id' => $program->id]);
+    makeTestOffering($period, $program, $course1, $secA, $faculty);
+    makeTestOffering($period, $program, $course2, $secA, $faculty);
+
+    $requirement = Requirement::create([
+        'title' => 'Original TOS',
+        'document_type' => 'TOS',
+        'category' => 'Teaching and Learning Requirements',
+        'academic_period_id' => $period->id,
+        'academic_year' => $period->academic_year,
+        'semester' => $period->semester,
+        'exam_period' => 'Midterm',
+        'submission_scope' => Requirement::SCOPE_PER_FACULTY,
+        'due_date' => now()->addDays(5),
+        'college_id' => $college->id,
+        'status' => 'Open',
+    ]);
+
+    // Simulate FormData POST with _method=PUT from CreateRequirementWizardModal
+    $this->actingAs($admin)
+        ->withSession(['active_assignment_id' => $assignment->id])
+        ->post(route('compliance.requirements.update', $requirement), [
+            '_method' => 'PUT',
+            'title' => 'Updated Final TOS',
+            'document_type' => 'TOS',
+            'category' => 'Teaching and Learning Requirements',
+            'academic_period_id' => $period->id,
+            'academic_year' => $period->academic_year,
+            'semester' => $period->semester,
+            'exam_period' => 'Final',
+            'due_date' => now()->addDays(12)->format('Y-m-d\TH:i'),
+            'grace_period_days' => 2,
+            'classification' => 'optional',
+            'submission_scope' => Requirement::SCOPE_PER_COURSE,
+            'exclude_study_leave' => '1',
+            'required_file_types' => 'pdf,docx',
+            'max_file_size_mb' => 50,
+            'allow_late_submissions' => '0',
+            'allow_revisions' => '1',
+            'allow_bulk_submissions' => '1',
+            'automated_reminders' => '1',
+            'notify_days_before_due' => 5,
+            'loading_sync_enabled' => '1',
+            'requires_approval' => '1',
+            'approval_workflow' => 'sequential_ph_then_dean',
+            'assigned_reviewer_ids' => [$facultyUser->id],
+            'status' => 'Open',
+        ])
+        ->assertRedirect()
+        ->assertSessionHasNoErrors();
+
+    $requirement->refresh();
+    expect($requirement->title)->toBe('Updated Final TOS')
+        ->and($requirement->submission_scope)->toBe(Requirement::SCOPE_PER_COURSE)
+        ->and($requirement->exam_period)->toBe('Final')
+        ->and($requirement->max_file_size_mb)->toBe(50)
+        ->and($requirement->reviewer_id)->toBe($facultyUser->id)
+        ->and($requirement->policy_config['classification'])->toBe('optional')
+        ->and($requirement->policy_config['allow_late_submissions'])->toBeFalse()
+        ->and($requirement->policy_config['assigned_reviewer_ids'])->toBe([$facultyUser->id]);
+
+    // Obligations should now be generated for both distinct courses
+    expect(Submission::where('requirement_id', $requirement->id)->where('reconciliation_status', 'active')->count())->toBe(2);
+});

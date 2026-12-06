@@ -2,11 +2,20 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\AcademicPeriod;
 use App\Models\Course;
+use App\Models\CourseOffering;
 use App\Models\Faculty;
+use App\Models\FacultyLoadAssignment;
+use App\Models\FacultyTeachingAssignment;
 use App\Models\Program;
+use App\Models\Requirement;
+use App\Models\Schedule;
+use App\Models\Section;
+use App\Services\Compliance\RequirementObligationService;
 use App\Services\CourseAndSectionSyncService;
 use App\Services\PortalContextService;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 
@@ -87,6 +96,15 @@ class CourseController extends Controller
             $query->where('source', $request->input('source'));
         }
 
+        if ($request->filled('program') && $request->input('program') !== 'all') {
+            $programId = (int) $request->input('program');
+            $query->where(function ($q) use ($programId) {
+                $q->where('program_id', $programId)
+                    ->orWhereHas('curriculumCourses.curriculum', fn ($cq) => $cq->where('program_id', $programId))
+                    ->orWhereHas('courseOfferings', fn ($oq) => $oq->where('program_id', $programId));
+            });
+        }
+
         $perPage = (int) $request->input('per_page', 15);
         if ($perPage < 5 || $perPage > 100) {
             $perPage = 15;
@@ -125,9 +143,24 @@ class CourseController extends Controller
         $categories = Course::distinct()->pluck('category')->filter()->values();
         $sources = Course::distinct()->pluck('source')->filter()->values();
 
+        $academicPeriods = AcademicPeriod::orderByDesc('is_current')
+            ->orderByDesc('id')
+            ->get(['id', 'code', 'academic_year', 'semester', 'is_current']);
+
+        $sections = Section::orderBy('code')
+            ->get(['id', 'code', 'program_id', 'academic_period_id']);
+
+        $programs = Program::query()
+            ->when(! $isExecutive && $scopeCollegeId, fn ($q) => $q->where('college_id', $scopeCollegeId))
+            ->orderBy('code')
+            ->get(['id', 'code', 'name']);
+
         return Inertia::render('courses/index', [
             'courses' => $courses,
             'facultyMembers' => $facultyMembers,
+            'academicPeriods' => $academicPeriods,
+            'sections' => $sections,
+            'programs' => $programs,
             'stats' => [
                 'total_courses' => $totalCourses,
                 'active_courses' => $activeCourses,
@@ -139,6 +172,7 @@ class CourseController extends Controller
             'sources' => $sources,
             'filters' => [
                 'search' => $request->input('search', ''),
+                'program' => (string) $request->input('program', 'all'),
                 'facility_type' => $request->input('facility_type', 'all'),
                 'category' => $request->input('category', 'all'),
                 'status' => $request->input('status', 'all'),
@@ -286,5 +320,171 @@ class CourseController extends Controller
         }
 
         return redirect()->back()->with('success', "Successfully imported {$imported} courses into catalog.");
+    }
+
+    /**
+     * Manually assign a faculty member / instructor to a canonical course for an academic period & section.
+     */
+    public function assignInstructor(Request $request, Course $course, RequirementObligationService $obligationService): RedirectResponse
+    {
+        $validated = $request->validate([
+            'faculty_id' => 'required|integer|exists:faculties,id',
+            'academic_period_id' => 'nullable|integer|exists:academic_periods,id',
+            'section_id' => 'nullable|integer|exists:sections,id',
+            'section_name' => 'nullable|string|max:100',
+        ]);
+
+        $period = ! empty($validated['academic_period_id'])
+            ? AcademicPeriod::find($validated['academic_period_id'])
+            : (AcademicPeriod::where('is_current', true)->first() ?? AcademicPeriod::latest('id')->first());
+
+        $section = ! empty($validated['section_id']) ? Section::find($validated['section_id']) : null;
+        $sectionName = trim((string) ($validated['section_name'] ?? '')) ?: ($section?->code ?: $section?->name ?: 'General');
+        $faculty = Faculty::findOrFail($validated['faculty_id']);
+
+        $lookup = [
+            'course_id' => $course->id,
+            'academic_period_id' => $period?->id,
+            'section_name' => $sectionName,
+        ];
+
+        CourseOffering::updateOrCreate(
+            $lookup,
+            [
+                'offering_code' => strtoupper(preg_replace('/\s+/', '', $course->code.'-'.$sectionName.'-'.($period?->id ?? 0))),
+                'course_code' => $course->code,
+                'course_title' => $course->title,
+                'section_id' => $section?->id,
+                'program_id' => $section?->program_id ?? $course->program_id ?? $faculty->program_id,
+                'faculty_id' => $faculty->id,
+                'units' => $course->units ?? 3,
+                'lecture_hours' => $course->lecture_hours ?? 3,
+                'lab_hours' => $course->lab_hours ?? 0,
+                'status' => 'Active',
+            ]
+        );
+
+        $this->syncAffectedCourseRequirements($period?->id, $obligationService);
+
+        return redirect()->back()->with(
+            'success',
+            "Assigned {$faculty->full_name} to {$course->code} ({$sectionName})."
+        );
+    }
+
+    /**
+     * Automatically align canonical courses to instructors using available spreadsheet loading, teaching assignments, and schedules.
+     */
+    public function autoAlignInstructors(Request $request, RequirementObligationService $obligationService): RedirectResponse
+    {
+        $period = $request->filled('academic_period_id')
+            ? AcademicPeriod::find($request->integer('academic_period_id'))
+            : (AcademicPeriod::where('is_current', true)->first() ?? AcademicPeriod::latest('id')->first());
+
+        $coursesByNormCode = Course::all()->keyBy(fn (Course $c): string => strtoupper(preg_replace('/[^A-Z0-9]/i', '', $c->code)));
+
+        $created = 0;
+        $updated = 0;
+        $seenKeys = [];
+
+        $alignRow = function (?int $facultyId, ?string $rawCode, ?string $sectionName, ?int $sectionId, ?int $periodId) use (
+            $coursesByNormCode,
+            $period,
+            &$created,
+            &$updated,
+            &$seenKeys
+        ): void {
+            if (! $facultyId || ! $rawCode) {
+                return;
+            }
+            $norm = strtoupper(preg_replace('/[^A-Z0-9]/i', '', $rawCode));
+            $course = $coursesByNormCode->get($norm);
+            if (! $course) {
+                return;
+            }
+
+            $effPeriodId = $periodId ?: $period?->id;
+            $secLabel = trim((string) ($sectionName ?: 'General'));
+            $dedupeKey = "{$course->id}|{$effPeriodId}|{$secLabel}|{$facultyId}";
+            if (isset($seenKeys[$dedupeKey])) {
+                return;
+            }
+            $seenKeys[$dedupeKey] = true;
+
+            $existing = CourseOffering::where('course_id', $course->id)
+                ->where('academic_period_id', $effPeriodId)
+                ->where('section_name', $secLabel)
+                ->first();
+
+            if ($existing) {
+                if ((int) $existing->faculty_id !== $facultyId) {
+                    $existing->update(['faculty_id' => $facultyId]);
+                    $updated++;
+                }
+            } else {
+                CourseOffering::create([
+                    'offering_code' => strtoupper(preg_replace('/\s+/', '', $course->code.'-'.$secLabel.'-'.($effPeriodId ?? 0).'-'.$facultyId)),
+                    'academic_period_id' => $effPeriodId,
+                    'course_id' => $course->id,
+                    'course_code' => $course->code,
+                    'course_title' => $course->title,
+                    'section_id' => $sectionId,
+                    'section_name' => $secLabel,
+                    'program_id' => $course->program_id,
+                    'faculty_id' => $facultyId,
+                    'units' => $course->units ?? 3,
+                    'lecture_hours' => $course->lecture_hours ?? 3,
+                    'lab_hours' => $course->lab_hours ?? 0,
+                    'status' => 'Active',
+                ]);
+                $created++;
+            }
+        };
+
+        // 1. Primary source: FacultyLoadAssignment (synced from Faculty Loading Google Sheets / spreadsheet)
+        FacultyLoadAssignment::whereNotNull('faculty_id')
+            ->when($period, fn ($q) => $q->where(fn ($sq) => $sq->where('academic_period_id', $period->id)->orWhereNull('academic_period_id')))
+            ->get()
+            ->each(fn (FacultyLoadAssignment $la) => $alignRow((int) $la->faculty_id, $la->course_code, $la->section, null, $la->academic_period_id));
+
+        // 2. Secondary source: FacultyTeachingAssignment
+        FacultyTeachingAssignment::with(['course', 'section'])
+            ->where('is_active', true)
+            ->whereNotNull('faculty_id')
+            ->when($period, fn ($q) => $q->where(fn ($sq) => $sq->where('academic_period_id', $period->id)->orWhereNull('academic_period_id')))
+            ->get()
+            ->each(fn (FacultyTeachingAssignment $ta) => $alignRow(
+                (int) $ta->faculty_id,
+                $ta->course?->code,
+                $ta->section?->code ?: $ta->section?->name,
+                $ta->section_id,
+                $ta->academic_period_id
+            ));
+
+        // 3. Tertiary source: Schedule records
+        Schedule::whereNotNull('faculty_id')
+            ->get(['faculty_id', 'course_code', 'section'])
+            ->each(fn (Schedule $sc) => $alignRow((int) $sc->faculty_id, $sc->course_code, $sc->section, null, $period?->id));
+
+        $this->syncAffectedCourseRequirements($period?->id, $obligationService);
+
+        $total = $created + $updated;
+        if ($total === 0) {
+            return redirect()->back()->with('success', 'All courses are already aligned with the available spreadsheet and schedule records.');
+        }
+
+        return redirect()->back()->with(
+            'success',
+            "Auto-aligned {$total} course-instructor assignments from spreadsheet & schedule data ({$created} created, {$updated} updated)."
+        );
+    }
+
+    protected function syncAffectedCourseRequirements(?int $periodId, RequirementObligationService $obligationService): void
+    {
+        Requirement::whereIn('submission_scope', [Requirement::SCOPE_PER_COURSE, Requirement::SCOPE_PER_SECTION])
+            ->whereNotIn('status', ['Draft', 'draft', 'Archived', 'archived'])
+            ->when($periodId, fn ($q) => $q->where(fn ($sq) => $sq->where('academic_period_id', $periodId)->orWhereNull('academic_period_id')))
+            ->get()
+            ->each(fn (Requirement $req) => $obligationService->syncObligationsForRequirement($req, false));
     }
 }

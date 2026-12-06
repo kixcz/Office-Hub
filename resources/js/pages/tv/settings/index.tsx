@@ -35,6 +35,10 @@ import {
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 import { TvStudioLayout } from '@/components/tv-studio-layout';
+import {
+    ExamWeekBannerSettingsCard,
+    type ExamWeekBannerPayload,
+} from '@/components/tv/exam-week-banner-settings-card';
 
 const breadcrumbs: BreadcrumbItem[] = [
     { title: 'Dashboard', href: '/dashboard' },
@@ -106,6 +110,8 @@ interface Props {
     };
     devices?: Device[];
     selected_device?: Device;
+    active_college?: { id: number; code: string; name: string } | null;
+    exam_week_banner?: ExamWeekBannerPayload;
     system_status?: SystemStatus;
 }
 
@@ -139,7 +145,14 @@ function ToggleSwitch({
     );
 }
 
-export default function TvDisplaySettingsPage({ settings, devices = [], selected_device, system_status }: Props) {
+export default function TvDisplaySettingsPage({
+    settings,
+    devices = [],
+    selected_device,
+    active_college = null,
+    exam_week_banner,
+    system_status,
+}: Props) {
     const [selectedDeviceId, setSelectedDeviceId] = useState<number | string>(selected_device?.id || devices[0]?.id || 'global');
 
     const form = useForm({
@@ -617,6 +630,16 @@ export default function TvDisplaySettingsPage({ settings, devices = [], selected
                             </div>
                         </div>
                     </form>
+
+                    {/* Faculty Schedule — Exam Week Banner Settings (Per-College) */}
+                    {exam_week_banner && (
+                        <div className="mt-6">
+                            <ExamWeekBannerSettingsCard
+                                bannerData={exam_week_banner}
+                                activeCollege={active_college}
+                            />
+                        </div>
+                    )}
                 </div>
             </TvStudioLayout>
         </AppLayout>

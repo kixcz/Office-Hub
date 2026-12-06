@@ -15,15 +15,21 @@ class Requirement extends Model
 
     public const SCOPE_PER_SECTION = 'per_section';
 
+    public const SCOPE_COURSE_SHARED = 'course_shared';
+
+    public const SCOPE_PROGRAM = 'program';
+
     public const SCOPE_CUSTOM = 'custom';
 
     /**
      * @var array<string, string>
      */
     public const SCOPE_LABELS = [
-        self::SCOPE_PER_FACULTY => 'Per Faculty Member',
-        self::SCOPE_PER_COURSE => 'Per Distinct Course Handled',
-        self::SCOPE_PER_SECTION => 'Per Course Section',
+        self::SCOPE_PER_FACULTY => 'Faculty (Per Faculty Member)',
+        self::SCOPE_PER_COURSE => 'Faculty × Course (Per Distinct Course)',
+        self::SCOPE_PER_SECTION => 'Faculty × Course × Section',
+        self::SCOPE_COURSE_SHARED => 'Course — Shared (Course Coordinator)',
+        self::SCOPE_PROGRAM => 'Program (Program Head / Owner)',
         self::SCOPE_CUSTOM => 'Custom Assigned',
     ];
 

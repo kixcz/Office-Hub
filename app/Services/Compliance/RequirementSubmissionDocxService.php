@@ -446,8 +446,8 @@ class RequirementSubmissionDocxService
             $body .= '</w:tr></w:tbl>';
         }
 
-        // 5. Formal Submissions Table (Customizable Columns)
-        $body .= $this->p('FACULTY SUBMISSION ROSTER', ['bold' => true, 'size' => 18, 'color' => '0B3A67', 'before' => 180, 'after' => 80]);
+        // 5. Minimalist Institutional Submissions Table (Customizable Columns, matching PDF template)
+        $body .= $this->p('FACULTY SUBMISSION ROSTER', ['bold' => true, 'size' => 18, 'color' => '111827', 'before' => 180, 'after' => 80]);
 
         $totalWeight = max(1, array_sum(array_column($columns, 'weight')));
         $colWidths = [];
@@ -466,12 +466,12 @@ class RequirementSubmissionDocxService
             .'<w:tblPr>'
             .'<w:tblW w:w="'.$contentWidthTwips.'" w:type="dxa"/>'
             .'<w:tblBorders>'
-            .'<w:top w:val="single" w:sz="8" w:space="0" w:color="0B3A67"/>'
-            .'<w:bottom w:val="single" w:sz="8" w:space="0" w:color="0B3A67"/>'
-            .'<w:left w:val="single" w:sz="6" w:space="0" w:color="CBD5E1"/>'
-            .'<w:right w:val="single" w:sz="6" w:space="0" w:color="CBD5E1"/>'
-            .'<w:insideH w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>'
-            .'<w:insideV w:val="single" w:sz="4" w:space="0" w:color="E2E8F0"/>'
+            .'<w:top w:val="single" w:sz="10" w:space="0" w:color="111827"/>'
+            .'<w:bottom w:val="single" w:sz="6" w:space="0" w:color="9CA3AF"/>'
+            .'<w:left w:val="none"/>'
+            .'<w:right w:val="none"/>'
+            .'<w:insideH w:val="single" w:sz="4" w:space="0" w:color="E5E7EB"/>'
+            .'<w:insideV w:val="none"/>'
             .'</w:tblBorders>'
             .'<w:tblCellMar><w:top w:w="85" w:type="dxa"/><w:bottom w:w="85" w:type="dxa"/><w:left w:w="100" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar>'
             .'</w:tblPr><w:tblGrid>';
@@ -480,11 +480,11 @@ class RequirementSubmissionDocxService
         }
         $body .= '</w:tblGrid>';
 
-        // Repeating Table Header Row (Maroon Executive Accent matching live preview)
+        // Repeating Table Header Row (Light Neutral Gray #F3F4F6 with Dark Charcoal #111827 text)
         $body .= '<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>';
         foreach ($columns as $idx => $col) {
-            $body .= '<w:tc><w:tcPr><w:tcW w:w="'.$colWidths[$idx].'" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="7B1113"/><w:vAlign w:val="center"/></w:tcPr>'
-                .$this->p(strtoupper($col['label']), ['align' => $col['align'], 'bold' => true, 'size' => 17, 'color' => 'FFFFFF', 'after' => 0])
+            $body .= '<w:tc><w:tcPr><w:tcW w:w="'.$colWidths[$idx].'" w:type="dxa"/><w:tcBorders><w:bottom w:val="single" w:sz="6" w:space="0" w:color="374151"/></w:tcBorders><w:shd w:val="clear" w:color="auto" w:fill="F3F4F6"/><w:vAlign w:val="center"/></w:tcPr>'
+                .$this->p(strtoupper($col['label']), ['align' => $col['align'], 'bold' => true, 'size' => 16, 'color' => '111827', 'after' => 0])
                 .'</w:tc>';
         }
         $body .= '</w:tr>';
@@ -492,18 +492,18 @@ class RequirementSubmissionDocxService
         // Data Rows
         if (empty($rows)) {
             $body .= '<w:tr><w:trPr><w:cantSplit/></w:trPr>'
-                .'<w:tc><w:tcPr><w:gridSpan w:val="'.count($columns).'"/><w:tcW w:w="'.$contentWidthTwips.'" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="F8FAFC"/></w:tcPr>'
-                .$this->p('No faculty submission records match the selected filters.', ['align' => 'center', 'italic' => true, 'size' => 18, 'color' => '64748B', 'before' => 80, 'after' => 80])
+                .'<w:tc><w:tcPr><w:gridSpan w:val="'.count($columns).'"/><w:tcW w:w="'.$contentWidthTwips.'" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="F9FAFB"/></w:tcPr>'
+                .$this->p('No faculty submission records match the selected filters.', ['align' => 'center', 'italic' => true, 'size' => 18, 'color' => '6B7280', 'before' => 80, 'after' => 80])
                 .'</w:tc></w:tr>';
         } else {
             foreach ($rows as $rowIdx => $row) {
-                $fill = ($rowIdx % 2 === 1) ? 'F8FAFC' : 'FFFFFF';
+                $fill = ($rowIdx % 2 === 1) ? 'F9FAFB' : 'FFFFFF';
                 $body .= '<w:tr><w:trPr><w:cantSplit/></w:trPr>';
                 foreach ($columns as $colIdx => $col) {
                     $cellText = $this->resolveCellValue($row, $col, $rowIdx + 1, $cellOverrides);
                     $isBold = $col['key'] === 'faculty_name';
                     $body .= '<w:tc><w:tcPr><w:tcW w:w="'.$colWidths[$colIdx].'" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="'.$fill.'"/><w:vAlign w:val="center"/></w:tcPr>'
-                        .$this->p($cellText, ['align' => $col['align'], 'bold' => $isBold, 'size' => 18, 'color' => '1E293B', 'after' => 0])
+                        .$this->p($cellText, ['align' => $col['align'], 'bold' => $isBold, 'size' => 18, 'color' => '1F2937', 'after' => 0])
                         .'</w:tc>';
                 }
                 $body .= '</w:tr>';

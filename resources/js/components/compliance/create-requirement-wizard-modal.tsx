@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { router } from '@inertiajs/react';
 import {
     AlertTriangle,
@@ -17,6 +17,7 @@ import {
     FileText,
     FileUp,
     FolderPlus,
+    GraduationCap,
     Layers,
     Loader2,
     Plus,
@@ -43,6 +44,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
+import type { RequirementTemplateItem } from '@/components/compliance/requirement-templates-section';
 
 export interface WizardProgramOption {
     id: number;
@@ -79,6 +81,7 @@ export interface WizardReviewerOption {
     id: number;
     name: string;
     email: string;
+    role_label?: string;
 }
 
 interface PreviewCheck {
@@ -125,6 +128,47 @@ interface PublicationPreviewData {
     };
 }
 
+export interface WizardInitialRequirement {
+    id: number;
+    title: string;
+    document_type: string;
+    category?: string;
+    description?: string | null;
+    submission_scope?: string;
+    academic_period_id?: number | null;
+    academic_year?: string;
+    semester?: string;
+    exam_period?: string | null;
+    due_date_input?: string | null;
+    due_date_raw?: string | null;
+    open_date?: string | null;
+    grace_period_days?: number;
+    classification?: string;
+    submission_instructions?: string | null;
+    template_file_name?: string | null;
+    applicable_programs?: number[];
+    employment_classifications?: string[];
+    exclude_study_leave?: boolean;
+    target_faculty_ids?: number[];
+    required_file_types?: string;
+    max_file_size_mb?: number;
+    naming_convention?: string | null;
+    required_attachments?: string[];
+    allow_late_submissions?: boolean;
+    allow_revisions?: boolean;
+    allow_bulk_submissions?: boolean;
+    automated_reminders?: boolean;
+    notify_days_before_due?: number;
+    loading_sync_enabled?: boolean;
+    requires_approval?: boolean;
+    approval_workflow?: string;
+    reviewer_id?: number | null;
+    approver_id?: number | null;
+    assigned_reviewer_ids?: number[];
+    qms_document_id?: number | null;
+    status?: string;
+}
+
 export interface CreateRequirementWizardModalProps {
     open: boolean;
     onOpenChange: (open: boolean) => void;
@@ -133,6 +177,8 @@ export interface CreateRequirementWizardModalProps {
     academicPeriods: WizardAcademicPeriodOption[];
     qmsDocuments: WizardQmsDocumentOption[];
     reviewers: WizardReviewerOption[];
+    initialRequirement?: WizardInitialRequirement | null;
+    selectedTemplate?: RequirementTemplateItem | null;
 }
 
 const WIZARD_STEPS = [
@@ -206,7 +252,10 @@ export function CreateRequirementWizardModal({
     academicPeriods = [],
     qmsDocuments = [],
     reviewers = [],
+    initialRequirement = null,
+    selectedTemplate = null,
 }: CreateRequirementWizardModalProps) {
+    const isEditMode = Boolean(initialRequirement?.id);
     const defaultPeriod = useMemo(
         () => academicPeriods.find((p) => p.is_current) || academicPeriods[0] || null,
         [academicPeriods]
@@ -262,28 +311,126 @@ export function CreateRequirementWizardModal({
     const [approvalWorkflow, setApprovalWorkflow] = useState<string>('single_program_head');
     const [reviewerId, setReviewerId] = useState<string>('');
     const [approverId, setApproverId] = useState<string>('');
+    const [assignedReviewerIds, setAssignedReviewerIds] = useState<number[]>([]);
+    const [reviewerSearch, setReviewerSearch] = useState<string>('');
     const [qmsDocumentId, setQmsDocumentId] = useState<string>('');
 
     // Live DB Preview & Simulator State
     const [previewData, setPreviewData] = useState<PublicationPreviewData | null>(null);
     const [loadingPreview, setLoadingPreview] = useState<boolean>(false);
     const [showSampleObligations, setShowSampleObligations] = useState<boolean>(false);
+    const wasOpenRef = useRef(false);
 
-    // Reset state cleanly when modal opens
+    // Reset or hydrate state cleanly only when modal transitions from closed -> open
     useEffect(() => {
-        if (open) {
-            setStep(1);
-            setStepError(null);
-            setServerErrors({});
-            setSubmittingMode(null);
-            setShowSampleObligations(false);
+        if (!open) {
+            wasOpenRef.current = false;
+            return;
+        }
+        if (wasOpenRef.current) {
+            return;
+        }
+        wasOpenRef.current = true;
+        setStep(1);
+        setStepError(null);
+        setServerErrors({});
+        setSubmittingMode(null);
+        setShowSampleObligations(false);
+
+        if (initialRequirement) {
+            setTitle(initialRequirement.title || '');
+            setDocumentType(initialRequirement.document_type || 'TOS');
+            setCategory(initialRequirement.category || 'Teaching and Learning Requirements');
+            setAcademicPeriodId(
+                initialRequirement.academic_period_id
+                    ? String(initialRequirement.academic_period_id)
+                    : defaultPeriod
+                    ? String(defaultPeriod.id)
+                    : ''
+            );
+            setAcademicYear(initialRequirement.academic_year || defaultPeriod?.academic_year || 'AY 2026–2027');
+            setSemester(initialRequirement.semester || defaultPeriod?.semester || '1st Semester');
+            setExamPeriod(initialRequirement.exam_period || 'Midterm');
+            setDueDate(
+                initialRequirement.due_date_input ||
+                    (initialRequirement.due_date_raw ? `${initialRequirement.due_date_raw}T23:59` : '')
+            );
+            setOpenDate(initialRequirement.open_date || '');
+            setGracePeriodDays(Number(initialRequirement.grace_period_days ?? 0));
+            setClassification(initialRequirement.classification === 'optional' ? 'optional' : 'mandatory');
+            setDescription(initialRequirement.description || '');
+            setSubmissionInstructions(initialRequirement.submission_instructions || '');
+            setTemplateFile(null);
+
+            const scope = (initialRequirement.submission_scope || 'per_faculty') as
+                | 'per_faculty'
+                | 'per_course'
+                | 'per_section'
+                | 'custom';
+            setSubmissionScope(scope);
+            setApplicablePrograms(Array.isArray(initialRequirement.applicable_programs) ? initialRequirement.applicable_programs : []);
+            setEmploymentClassifications(
+                Array.isArray(initialRequirement.employment_classifications) ? initialRequirement.employment_classifications : []
+            );
+            setExcludeStudyLeave(initialRequirement.exclude_study_leave ?? true);
+            setTargetFacultyIds(Array.isArray(initialRequirement.target_faculty_ids) ? initialRequirement.target_faculty_ids : []);
+
+            setRequiredFileTypes(initialRequirement.required_file_types || 'pdf,docx');
+            setMaxFileSizeMb(Number(initialRequirement.max_file_size_mb ?? 25));
+            setNamingConvention(initialRequirement.naming_convention || '');
+            setRequiredAttachments(Array.isArray(initialRequirement.required_attachments) ? initialRequirement.required_attachments : []);
+            setAllowLateSubmissions(initialRequirement.allow_late_submissions ?? true);
+            setAllowRevisions(initialRequirement.allow_revisions ?? true);
+            setAllowBulkSubmissions(initialRequirement.allow_bulk_submissions ?? true);
+            setAutomatedReminders(initialRequirement.automated_reminders ?? true);
+            setNotifyDaysBeforeDue(Number(initialRequirement.notify_days_before_due ?? 3));
+            setLoadingSyncEnabled(initialRequirement.loading_sync_enabled ?? true);
+            setRequiresApproval(initialRequirement.requires_approval ?? true);
+            setApprovalWorkflow(initialRequirement.approval_workflow || 'single_program_head');
+            setReviewerId(initialRequirement.reviewer_id ? String(initialRequirement.reviewer_id) : '');
+            setApproverId(initialRequirement.approver_id ? String(initialRequirement.approver_id) : '');
+            setAssignedReviewerIds(
+                Array.isArray(initialRequirement.assigned_reviewer_ids)
+                    ? initialRequirement.assigned_reviewer_ids
+                    : initialRequirement.reviewer_id
+                    ? [initialRequirement.reviewer_id]
+                    : []
+            );
+            setReviewerSearch('');
+            setQmsDocumentId(initialRequirement.qms_document_id ? String(initialRequirement.qms_document_id) : '');
+        } else if (selectedTemplate) {
+            setTitle(selectedTemplate.title_default || selectedTemplate.name || '');
+            setDocumentType(selectedTemplate.document_type || 'DOC');
+            setCategory(selectedTemplate.category || 'Teaching and Learning Requirements');
+            setDescription(selectedTemplate.description || '');
+            setSubmissionInstructions(selectedTemplate.instructions || '');
+            setExamPeriod(selectedTemplate.exam_period_default || 'Midterm');
+            const mappedScope = (
+                ['per_faculty', 'per_course', 'per_section', 'custom'].includes(selectedTemplate.submission_scope)
+                    ? selectedTemplate.submission_scope
+                    : selectedTemplate.submission_scope === 'course_shared'
+                    ? 'per_course'
+                    : 'custom'
+            ) as 'per_faculty' | 'per_course' | 'per_section' | 'custom';
+            setSubmissionScope(mappedScope);
+            setRequiredFileTypes(selectedTemplate.allowed_file_formats || 'pdf,docx');
+            setMaxFileSizeMb(Number(selectedTemplate.max_file_size_mb ?? 25));
+            setRequiredAttachments((selectedTemplate.required_files || []).map((f) => f.label));
+            setAllowLateSubmissions(Boolean(selectedTemplate.allow_late_submissions ?? true));
+            setAllowRevisions(Boolean(selectedTemplate.allow_revisions ?? true));
+            setAllowBulkSubmissions(Boolean(selectedTemplate.allow_bulk_submissions ?? true));
+            setApprovalWorkflow(selectedTemplate.reviewer_role || 'single_program_head');
             if (!academicPeriodId && defaultPeriod) {
                 setAcademicPeriodId(String(defaultPeriod.id));
                 setAcademicYear(defaultPeriod.academic_year);
                 setSemester(defaultPeriod.semester);
             }
+        } else if (!academicPeriodId && defaultPeriod) {
+            setAcademicPeriodId(String(defaultPeriod.id));
+            setAcademicYear(defaultPeriod.academic_year);
+            setSemester(defaultPeriod.semester);
         }
-    }, [open, defaultPeriod, academicPeriodId]);
+    }, [open, initialRequirement, defaultPeriod]);
 
     // Sync simulator tab whenever main scope changes (for non-custom scopes)
     useEffect(() => {
@@ -485,17 +632,32 @@ export function CreateRequirementWizardModal({
         if (approverId) {
             formData.append('approver_id', approverId);
         }
+        assignedReviewerIds.forEach((rid, idx) => formData.append(`assigned_reviewer_ids[${idx}]`, String(rid)));
         if (qmsDocumentId) {
             formData.append('qms_document_id', qmsDocumentId);
         }
-        formData.append('publish_action', publishAction);
-        formData.append('status', publishAction === 'draft' ? 'Draft' : 'Open');
+        if (isEditMode && initialRequirement) {
+            formData.append('_method', 'PUT');
+            if (initialRequirement.status) {
+                formData.append('status', initialRequirement.status);
+            }
+        } else {
+            formData.append('publish_action', publishAction);
+            formData.append('status', publishAction === 'draft' ? 'Draft' : 'Open');
+        }
 
-        router.post('/compliance/requirements', formData, {
+        const targetUrl =
+            isEditMode && initialRequirement
+                ? `/compliance/requirements/${initialRequirement.id}`
+                : '/compliance/requirements';
+
+        router.post(targetUrl, formData, {
             forceFormData: true,
             preserveScroll: true,
             onSuccess: () => {
-                resetForm();
+                if (!isEditMode) {
+                    resetForm();
+                }
                 onOpenChange(false);
             },
             onError: (errs) => {
@@ -547,79 +709,90 @@ export function CreateRequirementWizardModal({
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="flex max-h-[93vh] w-[96vw] max-w-4xl flex-col overflow-hidden rounded-3xl border-slate-200 p-0 shadow-2xl">
-                {/* Executive Navy-to-Maroon Header + 4-Step Wizard Progress */}
-                <DialogHeader className="shrink-0 bg-gradient-to-r from-[#0B3A67] via-[#3A2449] to-[#7B1113] px-6 pt-5 pb-4 text-left text-white">
-                    <div className="flex items-start justify-between gap-4 pr-6">
-                        <div className="flex items-center gap-3">
+            <DialogContent className="flex max-h-[93vh] w-[96vw] max-w-5xl flex-col overflow-hidden rounded-3xl border-slate-200 bg-white p-0 shadow-2xl">
+                {/* Executive Navy-to-Maroon Header */}
+                <DialogHeader className="shrink-0 bg-gradient-to-r from-[#0B3A67] via-[#3A2246] to-[#7B1113] px-6 py-4 text-left text-white">
+                    <div className="flex items-center justify-between gap-4 pr-7">
+                        <div className="flex items-center gap-3.5">
                             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white/10 backdrop-blur-sm">
                                 <FolderPlus className="h-5 w-5 text-white" />
                             </div>
                             <div>
-                                <DialogTitle className="text-lg font-black tracking-tight text-white">
-                                    Create Requirement
+                                <DialogTitle className="text-lg font-extrabold tracking-tight text-white">
+                                    {isEditMode ? 'Edit Requirement Configuration' : 'Create Requirement'}
                                 </DialogTitle>
                                 <DialogDescription className="mt-0.5 text-xs text-white/80">
-                                    4-step configuration wizard connected to Published Faculty Loading, ISO Document Control, and Compliance Monitoring.
+                                    {isEditMode
+                                        ? 'Update general information, submission scope, policies, and synchronize faculty obligations.'
+                                        : '4-step configuration wizard connected to Published Faculty Loading, ISO Document Control, and Compliance Monitoring.'}
                                 </DialogDescription>
                             </div>
                         </div>
-                        <span className="rounded-full border border-white/25 bg-white/15 px-3 py-1 text-[11px] font-bold text-white">
+                        <span className="shrink-0 rounded-full border border-white/25 bg-white/15 px-3.5 py-1 text-xs font-bold text-white">
                             Step {step} of 4
                         </span>
                     </div>
+                </DialogHeader>
 
-                    {/* Interactive 4-Step Horizontal Stepper */}
-                    <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                        {WIZARD_STEPS.map((ws) => {
-                            const Icon = ws.icon;
+                {/* Clean Horizontal Connected Stepper */}
+                <div className="shrink-0 border-b border-slate-200/80 bg-white px-6 py-3.5">
+                    <div className="flex items-center justify-between gap-2 overflow-x-auto">
+                        {WIZARD_STEPS.map((ws, idx) => {
                             const isCurrent = step === ws.id;
                             const isCompleted = step > ws.id;
                             return (
-                                <button
-                                    key={ws.id}
-                                    type="button"
-                                    onClick={() => {
-                                        if (ws.id < step || validateCurrentStep()) {
-                                            setStep(ws.id);
-                                        }
-                                    }}
-                                    className={cn(
-                                        'flex items-center gap-2 rounded-xl border px-3 py-2 text-left transition cursor-pointer',
-                                        isCurrent
-                                            ? 'border-white bg-white text-[#0B3A67] shadow-sm'
-                                            : isCompleted
-                                            ? 'border-emerald-300/40 bg-emerald-500/20 text-white hover:bg-emerald-500/30'
-                                            : 'border-white/15 bg-white/10 text-white/75 hover:bg-white/15'
-                                    )}
-                                >
-                                    <span
+                                <React.Fragment key={ws.id}>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            if (ws.id < step || validateCurrentStep()) {
+                                                setStep(ws.id);
+                                            }
+                                        }}
                                         className={cn(
-                                            'flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-[11px] font-black',
+                                            'flex shrink-0 items-center gap-2.5 rounded-full px-3.5 py-1.5 text-left transition cursor-pointer',
                                             isCurrent
-                                                ? 'bg-gradient-to-br from-[#0B3A67] to-[#7B1113] text-white'
+                                                ? 'bg-[#EEF2F8] text-slate-900 ring-1 ring-[#0B3A67]/15'
                                                 : isCompleted
-                                                ? 'bg-emerald-400 text-emerald-950'
-                                                : 'bg-white/15 text-white'
+                                                ? 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100/80'
+                                                : 'bg-slate-50 text-slate-500 hover:bg-slate-100'
                                         )}
                                     >
-                                        {isCompleted ? <Check className="h-3.5 w-3.5 stroke-[3]" /> : ws.id}
-                                    </span>
-                                    <div className="min-w-0">
-                                        <p className="truncate text-[11px] font-extrabold leading-tight">{ws.short}</p>
-                                    </div>
-                                    <Icon className="ml-auto hidden h-3.5 w-3.5 shrink-0 opacity-60 md:block" />
-                                </button>
+                                        <span
+                                            className={cn(
+                                                'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-extrabold',
+                                                isCurrent
+                                                    ? 'bg-gradient-to-br from-[#0B3A67] to-[#7B1113] text-white shadow-xs'
+                                                    : isCompleted
+                                                    ? 'bg-emerald-500 text-white'
+                                                    : 'bg-slate-200/80 text-slate-600'
+                                            )}
+                                        >
+                                            {isCompleted ? <Check className="h-3.5 w-3.5 stroke-[3]" /> : ws.id}
+                                        </span>
+                                        <span className={cn('text-xs whitespace-nowrap', isCurrent ? 'font-extrabold text-slate-900' : 'font-semibold')}>
+                                            {ws.short}
+                                        </span>
+                                    </button>
+                                    {idx < WIZARD_STEPS.length - 1 && (
+                                        <div
+                                            className={cn(
+                                                'hidden h-px flex-1 sm:block',
+                                                step > ws.id ? 'bg-emerald-300' : 'bg-slate-200'
+                                            )}
+                                        />
+                                    )}
+                                </React.Fragment>
                             );
                         })}
                     </div>
-                </DialogHeader>
+                </div>
 
                 {/* Scrollable Wizard Step Body */}
                 <div className="flex-1 overflow-y-auto bg-[#F8FAFC] px-6 py-5">
                     {(stepError || Object.keys(serverErrors).length > 0) && (
-                        <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-800">
-                            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                        <div className="mb-4 flex items-center gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-700">
+                            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
                             <div className="space-y-0.5">
                                 {stepError && <p>{stepError}</p>}
                                 {Object.values(serverErrors).map((msg, i) => (
@@ -634,104 +807,74 @@ export function CreateRequirementWizardModal({
                     {/* ============================================================= */}
                     {step === 1 && (
                         <div className="space-y-4">
-                            <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs space-y-4">
-                                <div>
-                                    <h3 className="text-sm font-black text-slate-900">Step 1 — General Information</h3>
-                                    <p className="text-xs text-slate-500">
-                                        Establish the requirement identity, academic period context, deadline, classification, and prescribed template.
-                                    </p>
-                                </div>
+                            {/* Top 2-Column Organized Cards */}
+                            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                                {/* Left Card: Requirement Basics */}
+                                <div className="lg:col-span-5 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs space-y-4">
+                                    <div className="flex items-start gap-3">
+                                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200/80 bg-slate-50 text-slate-600">
+                                            <FileText className="h-4 w-4" />
+                                        </div>
+                                        <div>
+                                            <h3 className="text-sm font-extrabold text-slate-900">Requirement Basics</h3>
+                                            <p className="text-[11px] text-slate-500">
+                                                Define the core details and classification of the requirement.
+                                            </p>
+                                        </div>
+                                    </div>
 
-                                <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
-                                    <div className="md:col-span-6 space-y-1.5">
-                                        <Label className="text-xs font-bold text-slate-700">Requirement Title *</Label>
+                                    <div className="space-y-1.5">
+                                        <Label className="text-xs font-bold text-slate-700">
+                                            Requirement Title <span className="text-rose-500">*</span>
+                                        </Label>
                                         <Input
                                             value={title}
                                             onChange={(e) => setTitle(e.target.value)}
                                             placeholder="e.g., Final Table of Specifications (TOS), Course Syllabus"
-                                            className="rounded-xl text-xs"
+                                            className="h-10 rounded-xl border-slate-200 bg-slate-50/70 text-xs focus:bg-white"
                                         />
                                     </div>
-                                    <div className="md:col-span-3 space-y-1.5">
-                                        <Label className="text-xs font-bold text-slate-700">Document Code *</Label>
-                                        <Input
-                                            value={documentType}
-                                            onChange={(e) => setDocumentType(e.target.value)}
-                                            placeholder="TOS, TQ, SYLLABUS"
-                                            className="rounded-xl text-xs font-semibold uppercase"
-                                        />
-                                    </div>
-                                    <div className="md:col-span-3 space-y-1.5">
-                                        <Label className="text-xs font-bold text-slate-700">Category</Label>
-                                        <select
-                                            value={category}
-                                            onChange={(e) => setCategory(e.target.value)}
-                                            className="h-9.5 w-full rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-800 focus:border-[#0B3A67] focus:outline-none"
-                                        >
-                                            <option value="Teaching and Learning Requirements">Teaching &amp; Learning</option>
-                                            <option value="Course Documents">Course Documents</option>
-                                            <option value="Grading and Assessment">Grading &amp; Assessment</option>
-                                            <option value="Workload and Assignments">Workload &amp; Assignments</option>
-                                            <option value="Performance Evaluation">Performance Evaluation</option>
-                                            <option value="Research and Extension">Research &amp; Extension</option>
-                                        </select>
-                                    </div>
-                                </div>
 
-                                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                                    <div className="space-y-1.5">
-                                        <Label className="text-xs font-bold text-slate-700">Academic Year &amp; Semester *</Label>
-                                        <select
-                                            value={academicPeriodId}
-                                            onChange={(e) => {
-                                                const id = e.target.value;
-                                                setAcademicPeriodId(id);
-                                                const match = academicPeriods.find((p) => String(p.id) === id);
-                                                if (match) {
-                                                    setAcademicYear(match.academic_year);
-                                                    setSemester(match.semester);
-                                                }
-                                            }}
-                                            className="h-9.5 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 focus:border-[#0B3A67] focus:outline-none"
-                                        >
-                                            {academicPeriods.map((ap) => (
-                                                <option key={ap.id} value={String(ap.id)}>
-                                                    {ap.academic_year} · {ap.semester}
-                                                    {ap.is_current ? ' (Current)' : ''}
-                                                </option>
-                                            ))}
-                                        </select>
-                                        <p className="text-[10px] text-slate-400">
-                                            Determines which published faculty loading records are referenced.
-                                        </p>
+                                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                        <div className="space-y-1.5">
+                                            <Label className="text-xs font-bold text-slate-700">
+                                                Document Code <span className="text-rose-500">*</span>
+                                            </Label>
+                                            <Input
+                                                value={documentType}
+                                                onChange={(e) => setDocumentType(e.target.value)}
+                                                placeholder="TOS, TQ, SYLLABUS"
+                                                className="h-10 rounded-xl border-slate-200 bg-slate-50/70 text-xs font-semibold uppercase focus:bg-white"
+                                            />
+                                        </div>
+                                        <div className="space-y-1.5">
+                                            <Label className="text-xs font-bold text-slate-700">Category</Label>
+                                            <select
+                                                value={category}
+                                                onChange={(e) => setCategory(e.target.value)}
+                                                className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-xs font-semibold text-slate-800 focus:border-[#0B3A67] focus:bg-white focus:outline-none"
+                                            >
+                                                <option value="Teaching and Learning Requirements">Teaching &amp; Learning</option>
+                                                <option value="Course Documents">Course Documents</option>
+                                                <option value="Grading and Assessment">Grading &amp; Assessment</option>
+                                                <option value="Workload and Assignments">Workload &amp; Assignments</option>
+                                                <option value="Performance Evaluation">Performance Evaluation</option>
+                                                <option value="Research and Extension">Research &amp; Extension</option>
+                                            </select>
+                                        </div>
                                     </div>
 
-                                    <div className="space-y-1.5">
-                                        <Label className="text-xs font-bold text-slate-700">Academic / Exam Period</Label>
-                                        <select
-                                            value={examPeriod}
-                                            onChange={(e) => setExamPeriod(e.target.value)}
-                                            className="h-9.5 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 focus:border-[#0B3A67] focus:outline-none"
-                                        >
-                                            <option value="Prelim">Prelim</option>
-                                            <option value="Midterm">Midterm</option>
-                                            <option value="Final">Final</option>
-                                            <option value="Whole Semester">Whole Semester</option>
-                                            <option value="Other">Other Period</option>
-                                        </select>
-                                    </div>
-
-                                    <div className="space-y-1.5">
+                                    <div className="space-y-1.5 pt-0.5">
                                         <Label className="text-xs font-bold text-slate-700">Requirement Classification</Label>
-                                        <div className="grid grid-cols-2 gap-2">
+                                        <div className="grid grid-cols-2 gap-2.5">
                                             <button
                                                 type="button"
                                                 onClick={() => setClassification('mandatory')}
                                                 className={cn(
-                                                    'rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer',
+                                                    'h-10 rounded-xl border text-xs font-bold transition cursor-pointer',
                                                     classification === 'mandatory'
-                                                        ? 'border-[#7B1113] bg-[#7B1113]/10 text-[#7B1113]'
-                                                        : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-white'
+                                                        ? 'border-[#7B1113]/60 bg-[#7B1113]/[0.07] text-[#7B1113] shadow-2xs'
+                                                        : 'border-slate-200 bg-slate-50/70 text-slate-600 hover:bg-white'
                                                 )}
                                             >
                                                 Mandatory
@@ -740,10 +883,10 @@ export function CreateRequirementWizardModal({
                                                 type="button"
                                                 onClick={() => setClassification('optional')}
                                                 className={cn(
-                                                    'rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer',
+                                                    'h-10 rounded-xl border text-xs font-bold transition cursor-pointer',
                                                     classification === 'optional'
-                                                        ? 'border-[#0B3A67] bg-[#0B3A67]/10 text-[#0B3A67]'
-                                                        : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-white'
+                                                        ? 'border-[#0B3A67]/60 bg-[#0B3A67]/[0.07] text-[#0B3A67] shadow-2xs'
+                                                        : 'border-slate-200 bg-slate-50/70 text-slate-600 hover:bg-white'
                                                 )}
                                             >
                                                 Optional
@@ -752,35 +895,122 @@ export function CreateRequirementWizardModal({
                                     </div>
                                 </div>
 
-                                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                                    <div className="space-y-1.5">
-                                        <Label className="text-xs font-bold text-slate-700">Submission Deadline *</Label>
-                                        <Input
-                                            type="datetime-local"
-                                            value={dueDate}
-                                            onChange={(e) => setDueDate(e.target.value)}
-                                            className="rounded-xl text-xs font-semibold"
-                                        />
+                                {/* Right Card: Academic Context */}
+                                <div className="lg:col-span-7 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs space-y-4">
+                                    <div className="flex items-start gap-3">
+                                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200/80 bg-slate-50 text-slate-600">
+                                            <GraduationCap className="h-4 w-4" />
+                                        </div>
+                                        <div>
+                                            <h3 className="text-sm font-extrabold text-slate-900">Academic Context</h3>
+                                            <p className="text-[11px] text-slate-500">
+                                                Set the academic period, key dates, and grace period for this requirement.
+                                            </p>
+                                        </div>
                                     </div>
-                                    <div className="space-y-1.5">
-                                        <Label className="text-xs font-bold text-slate-700">Open Date</Label>
-                                        <Input
-                                            type="datetime-local"
-                                            value={openDate}
-                                            onChange={(e) => setOpenDate(e.target.value)}
-                                            className="rounded-xl text-xs"
-                                        />
+
+                                    <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                                        <div className="space-y-1.5">
+                                            <Label className="text-xs font-bold text-slate-700">
+                                                Academic Year &amp; Semester <span className="text-rose-500">*</span>
+                                            </Label>
+                                            <select
+                                                value={academicPeriodId}
+                                                onChange={(e) => {
+                                                    const id = e.target.value;
+                                                    setAcademicPeriodId(id);
+                                                    const match = academicPeriods.find((p) => String(p.id) === id);
+                                                    if (match) {
+                                                        setAcademicYear(match.academic_year);
+                                                        setSemester(match.semester);
+                                                    }
+                                                }}
+                                                className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-xs font-semibold text-slate-800 focus:border-[#0B3A67] focus:bg-white focus:outline-none"
+                                            >
+                                                {academicPeriods.map((ap) => (
+                                                    <option key={ap.id} value={String(ap.id)}>
+                                                        {ap.academic_year} · {ap.semester}
+                                                        {ap.is_current ? ' (Current)' : ''}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                            <p className="text-[10px] leading-snug text-slate-400">
+                                                Determines which published faculty loading records are referenced.
+                                            </p>
+                                        </div>
+
+                                        <div className="space-y-1.5">
+                                            <Label className="text-xs font-bold text-slate-700">Academic / Exam Period</Label>
+                                            <select
+                                                value={examPeriod}
+                                                onChange={(e) => setExamPeriod(e.target.value)}
+                                                className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-xs font-semibold text-slate-800 focus:border-[#0B3A67] focus:bg-white focus:outline-none"
+                                            >
+                                                <option value="Prelim">Prelim</option>
+                                                <option value="Midterm">Midterm</option>
+                                                <option value="Final">Final</option>
+                                                <option value="Whole Semester">Whole Semester</option>
+                                                <option value="Other">Other Period</option>
+                                            </select>
+                                        </div>
                                     </div>
+
+                                    <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                                        <div className="space-y-1.5">
+                                            <Label className="text-xs font-bold text-slate-700">Open Date</Label>
+                                            <Input
+                                                type="datetime-local"
+                                                value={openDate}
+                                                onChange={(e) => setOpenDate(e.target.value)}
+                                                className="h-10 rounded-xl border-slate-200 bg-slate-50/70 text-xs font-medium focus:bg-white"
+                                            />
+                                        </div>
+                                        <div className="space-y-1.5">
+                                            <Label className="text-xs font-bold text-slate-700">
+                                                Submission Deadline <span className="text-rose-500">*</span>
+                                            </Label>
+                                            <Input
+                                                type="datetime-local"
+                                                value={dueDate}
+                                                onChange={(e) => setDueDate(e.target.value)}
+                                                className="h-10 rounded-xl border-slate-200 bg-slate-50/70 text-xs font-semibold focus:bg-white"
+                                            />
+                                            <p className="text-[10px] leading-snug text-slate-400">
+                                                The last date and time allowed for faculty submission.
+                                            </p>
+                                        </div>
+                                    </div>
+
                                     <div className="space-y-1.5">
                                         <Label className="text-xs font-bold text-slate-700">Grace Period (Days)</Label>
-                                        <Input
-                                            type="number"
-                                            min={0}
-                                            max={60}
-                                            value={gracePeriodDays}
-                                            onChange={(e) => setGracePeriodDays(Math.max(0, parseInt(e.target.value || '0', 10)))}
-                                            className="rounded-xl text-xs"
-                                        />
+                                        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+                                            <Input
+                                                type="number"
+                                                min={0}
+                                                max={60}
+                                                value={gracePeriodDays}
+                                                onChange={(e) => setGracePeriodDays(Math.max(0, parseInt(e.target.value || '0', 10)))}
+                                                className="h-10 w-full rounded-xl border-slate-200 bg-slate-50/70 text-xs font-semibold focus:bg-white sm:w-32"
+                                            />
+                                            <p className="text-[11px] leading-snug text-slate-500">
+                                                Number of additional days allowed after the submission deadline (e.g., 0 for no grace period).
+                                            </p>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Bottom Full-Width Card: Descriptions & Instructions */}
+                            <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs space-y-4">
+                                <div className="flex items-start gap-3">
+                                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200/80 bg-slate-50 text-slate-600">
+                                        <Layers className="h-4 w-4" />
+                                    </div>
+                                    <div>
+                                        <h3 className="text-sm font-extrabold text-slate-900">Descriptions &amp; Instructions</h3>
+                                        <p className="text-[11px] text-slate-500">
+                                            Provide a clear overview and specific submission guidelines for faculty.
+                                        </p>
                                     </div>
                                 </div>
 
@@ -792,7 +1022,7 @@ export function CreateRequirementWizardModal({
                                             value={description}
                                             onChange={(e) => setDescription(e.target.value)}
                                             placeholder="Briefly describe the purpose and scope of this requirement..."
-                                            className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs text-slate-800 focus:border-[#0B3A67] focus:bg-white focus:outline-none"
+                                            className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-[#0B3A67] focus:bg-white focus:outline-none"
                                         />
                                     </div>
                                     <div className="space-y-1.5">
@@ -802,48 +1032,46 @@ export function CreateRequirementWizardModal({
                                             value={submissionInstructions}
                                             onChange={(e) => setSubmissionInstructions(e.target.value)}
                                             placeholder="Specify formatting rules, signature requirements, or naming guidelines..."
-                                            className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs text-slate-800 focus:border-[#0B3A67] focus:bg-white focus:outline-none"
+                                            className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-[#0B3A67] focus:bg-white focus:outline-none"
                                         />
                                     </div>
                                 </div>
 
-                                {/* Document Template Attachment */}
-                                <div className="rounded-xl border border-dashed border-[#0B3A67]/30 bg-[#0B3A67]/[0.02] p-3.5">
-                                    <div className="flex flex-wrap items-center justify-between gap-3">
-                                        <div className="flex items-center gap-3">
-                                            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0B3A67]/10 text-[#0B3A67]">
-                                                <FileUp className="h-4 w-4" />
-                                            </div>
-                                            <div>
-                                                <p className="text-xs font-bold text-slate-800">
-                                                    Standardized Document Template (Optional)
-                                                </p>
-                                                <p className="text-[11px] text-slate-500">
-                                                    {templateFile
-                                                        ? `Attached: ${templateFile.name}`
-                                                        : 'Attach a prescribed DOCX/PDF/XLSX template for faculty to download.'}
-                                                </p>
-                                            </div>
+                                {/* Compact Standardized Document Template Row */}
+                                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-4 py-3">
+                                    <div className="flex items-center gap-3">
+                                        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0B3A67]/10 text-[#0B3A67]">
+                                            <FileUp className="h-4 w-4" />
                                         </div>
-                                        <div className="flex items-center gap-2">
-                                            <label className="cursor-pointer rounded-lg border border-[#0B3A67]/30 bg-white px-3 py-1.5 text-xs font-bold text-[#0B3A67] hover:bg-[#0B3A67] hover:text-white transition">
-                                                Choose Template
-                                                <input
-                                                    type="file"
-                                                    className="hidden"
-                                                    onChange={(e) => setTemplateFile(e.target.files?.[0] ?? null)}
-                                                />
-                                            </label>
-                                            {templateFile && (
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setTemplateFile(null)}
-                                                    className="rounded-lg p-1.5 text-rose-500 hover:bg-rose-50 cursor-pointer"
-                                                >
-                                                    <X className="h-4 w-4" />
-                                                </button>
-                                            )}
+                                        <div>
+                                            <p className="text-xs font-bold text-slate-800">
+                                                Standardized Document Template <span className="font-normal text-slate-400">(Optional)</span>
+                                            </p>
+                                            <p className="text-[11px] text-slate-500">
+                                                {templateFile
+                                                    ? `Attached: ${templateFile.name}`
+                                                    : 'Attach a prescribed DOCX, PDF, or XLSX template for faculty to download.'}
+                                            </p>
                                         </div>
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        <label className="cursor-pointer rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-[#0B3A67] shadow-2xs hover:border-[#0B3A67] hover:bg-[#0B3A67] hover:text-white transition">
+                                            Choose Template
+                                            <input
+                                                type="file"
+                                                className="hidden"
+                                                onChange={(e) => setTemplateFile(e.target.files?.[0] ?? null)}
+                                            />
+                                        </label>
+                                        {templateFile && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setTemplateFile(null)}
+                                                className="rounded-lg p-1.5 text-rose-500 hover:bg-rose-50 cursor-pointer"
+                                            >
+                                                <X className="h-4 w-4" />
+                                            </button>
+                                        )}
                                     </div>
                                 </div>
                             </div>
@@ -1102,7 +1330,10 @@ export function CreateRequirementWizardModal({
                                             <button
                                                 key={k}
                                                 type="button"
-                                                onClick={() => setSimulatorScope(k)}
+                                                onClick={() => {
+                                                    setSimulatorScope(k);
+                                                    setSubmissionScope(k);
+                                                }}
                                                 className={cn(
                                                     'rounded-lg px-2.5 py-1 transition cursor-pointer',
                                                     simulatorScope === k
@@ -1385,10 +1616,124 @@ export function CreateRequirementWizardModal({
                                     </div>
                                 </div>
 
+                                {/* Assigned Reviewers / Checkers (Tag College Faculty or Employees) */}
+                                <div className="space-y-2 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3.5">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div>
+                                            <Label className="text-xs font-extrabold text-slate-800">
+                                                Assigned Reviewers / Checkers (Tag College Faculty or Employees)
+                                            </Label>
+                                            <p className="text-[11px] text-slate-500">
+                                                Tag one or more faculty members, program heads, or college employees to review and check submissions.
+                                            </p>
+                                        </div>
+                                        {assignedReviewerIds.length > 0 && (
+                                            <span className="rounded-full bg-[#0B3A67] px-2.5 py-0.5 text-[10px] font-bold text-white">
+                                                {assignedReviewerIds.length} tagged
+                                            </span>
+                                        )}
+                                    </div>
+
+                                    {assignedReviewerIds.length > 0 && (
+                                        <div className="flex flex-wrap gap-1.5">
+                                            {assignedReviewerIds.map((rid) => {
+                                                const match = reviewers.find((r) => r.id === rid);
+                                                if (!match) {
+                                                    return null;
+                                                }
+                                                return (
+                                                    <span
+                                                        key={rid}
+                                                        className="inline-flex items-center gap-1.5 rounded-full border border-[#0B3A67]/20 bg-white px-2.5 py-1 text-[11px] font-bold text-[#0B3A67] shadow-2xs"
+                                                    >
+                                                        <span>{match.name}</span>
+                                                        {match.role_label && (
+                                                            <span className="text-[10px] font-semibold text-slate-400">
+                                                                · {match.role_label}
+                                                            </span>
+                                                        )}
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                setAssignedReviewerIds((prev) => prev.filter((id) => id !== rid))
+                                                            }
+                                                            className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                                                        >
+                                                            <X className="h-3 w-3" />
+                                                        </button>
+                                                    </span>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+
+                                    <Input
+                                        value={reviewerSearch}
+                                        onChange={(e) => setReviewerSearch(e.target.value)}
+                                        placeholder="Search college faculty, program head, or employee by name, email, or program..."
+                                        className="h-9 rounded-xl border-slate-200 bg-white text-xs"
+                                    />
+
+                                    <div className="max-h-36 overflow-y-auto rounded-xl border border-slate-200/80 bg-white divide-y divide-slate-100">
+                                        {reviewers
+                                            .filter((r) => {
+                                                if (!reviewerSearch.trim()) {
+                                                    return true;
+                                                }
+                                                const q = reviewerSearch.toLowerCase();
+                                                return (
+                                                    r.name.toLowerCase().includes(q) ||
+                                                    r.email.toLowerCase().includes(q) ||
+                                                    (r.role_label || '').toLowerCase().includes(q)
+                                                );
+                                            })
+                                            .map((r) => {
+                                                const checked = assignedReviewerIds.includes(r.id);
+                                                return (
+                                                    <label
+                                                        key={r.id}
+                                                        className={cn(
+                                                            'flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-xs transition',
+                                                            checked ? 'bg-[#0B3A67]/[0.05]' : 'hover:bg-slate-50'
+                                                        )}
+                                                    >
+                                                        <div className="flex items-center gap-2.5 min-w-0">
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={checked}
+                                                                onChange={() => {
+                                                                    setAssignedReviewerIds((prev) => {
+                                                                        const next = checked
+                                                                            ? prev.filter((id) => id !== r.id)
+                                                                            : [...prev, r.id];
+                                                                        if (!reviewerId && next.length > 0) {
+                                                                            setReviewerId(String(next[0]));
+                                                                        }
+                                                                        return next;
+                                                                    });
+                                                                }}
+                                                                className="h-3.5 w-3.5 rounded accent-[#0B3A67]"
+                                                            />
+                                                            <div className="min-w-0">
+                                                                <p className="truncate font-bold text-slate-800">{r.name}</p>
+                                                                <p className="truncate text-[10px] text-slate-400">{r.email}</p>
+                                                            </div>
+                                                        </div>
+                                                        {r.role_label && (
+                                                            <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                                                                {r.role_label}
+                                                            </span>
+                                                        )}
+                                                    </label>
+                                                );
+                                            })}
+                                    </div>
+                                </div>
+
                                 {requiresApproval && (
                                     <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                                         <div className="space-y-1.5">
-                                            <Label className="text-xs font-bold text-slate-700">Initial Reviewer</Label>
+                                            <Label className="text-xs font-bold text-slate-700">Primary Reviewer / Checker</Label>
                                             <select
                                                 value={reviewerId}
                                                 onChange={(e) => setReviewerId(e.target.value)}
@@ -1397,7 +1742,7 @@ export function CreateRequirementWizardModal({
                                                 <option value="">Default (Current Administrator)</option>
                                                 {reviewers.map((r) => (
                                                     <option key={r.id} value={String(r.id)}>
-                                                        {r.name} ({r.email})
+                                                        {r.name} {r.role_label ? `(${r.role_label})` : `(${r.email})`}
                                                     </option>
                                                 ))}
                                             </select>
@@ -1409,10 +1754,10 @@ export function CreateRequirementWizardModal({
                                                 onChange={(e) => setApproverId(e.target.value)}
                                                 className="h-9.5 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-800"
                                             >
-                                                <option value="">Same as Initial Reviewer</option>
+                                                <option value="">Same as Primary Reviewer</option>
                                                 {reviewers.map((r) => (
                                                     <option key={r.id} value={String(r.id)}>
-                                                        {r.name} ({r.email})
+                                                        {r.name} {r.role_label ? `(${r.role_label})` : `(${r.email})`}
                                                     </option>
                                                 ))}
                                             </select>
@@ -1663,9 +2008,9 @@ export function CreateRequirementWizardModal({
                         ) : (
                             <Button
                                 type="button"
-                                variant="ghost"
+                                variant="outline"
                                 onClick={() => onOpenChange(false)}
-                                className="h-9 rounded-xl text-xs font-semibold text-slate-500 cursor-pointer"
+                                className="h-9 rounded-xl border-slate-200 bg-white px-4 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
                             >
                                 Cancel
                             </Button>
@@ -1673,6 +2018,26 @@ export function CreateRequirementWizardModal({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                        {isEditMode && step < 4 && (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                disabled={submittingMode !== null}
+                                onClick={() => {
+                                    if (validateCurrentStep()) {
+                                        handleSubmitWizard('publish');
+                                    }
+                                }}
+                                className="h-9 gap-1.5 rounded-xl border-slate-300 bg-white px-4 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                            >
+                                {submittingMode === 'publish' ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                    <Save className="h-3.5 w-3.5 text-[#0B3A67]" />
+                                )}
+                                Save Changes
+                            </Button>
+                        )}
                         {step < 4 ? (
                             <Button
                                 type="button"
@@ -1681,6 +2046,20 @@ export function CreateRequirementWizardModal({
                             >
                                 Continue to Step {step + 1}
                                 <ArrowRight className="h-3.5 w-3.5" />
+                            </Button>
+                        ) : isEditMode ? (
+                            <Button
+                                type="button"
+                                disabled={submittingMode !== null}
+                                onClick={() => handleSubmitWizard('publish')}
+                                className="h-9 gap-1.5 rounded-xl bg-gradient-to-r from-[#0B3A67] to-[#7B1113] px-5 text-xs font-bold text-white shadow-sm hover:opacity-95 cursor-pointer"
+                            >
+                                {submittingMode === 'publish' ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                    <Save className="h-3.5 w-3.5" />
+                                )}
+                                {submittingMode === 'publish' ? 'Saving...' : 'Save Configuration & Sync'}
                             </Button>
                         ) : (
                             <>

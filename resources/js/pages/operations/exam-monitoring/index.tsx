@@ -1,7 +1,7 @@
 import AppLayout from '@/layouts/app-layout';
 import { type BreadcrumbItem } from '@/types';
 import { Head, router } from '@inertiajs/react';
-import React, { useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import {
     CalendarDays,
     Calendar,
@@ -29,12 +29,21 @@ import {
     Download,
     BarChart3,
     Eye,
+    MoreVertical,
+    Trash2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from '@/components/ui/dialog';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { ExamMonitoringExportModal } from '@/components/operations/exam-monitoring-export-modal';
 
 const breadcrumbs: BreadcrumbItem[] = [
     { title: 'Operations', href: '/operations/exam-monitoring' },
@@ -102,6 +111,12 @@ interface Props {
     programs: any[];
     existingOfferings: any[];
     rooms: string[];
+    college?: {
+        id: number;
+        code: string;
+        name: string;
+        logo_url?: string | null;
+    } | null;
     filters: any;
 }
 
@@ -114,10 +129,68 @@ export default function ExamMonitoringIndex({
     programs = [],
     existingOfferings = [],
     rooms = [],
+    college = null,
     filters = {},
 }: Props) {
-    const [activeTab, setActiveTab] = useState<'dashboard' | 'all' | 'today' | 'awaiting' | 'calendar'>('dashboard');
+    const [activeTab, setActiveTab] = useState<'dashboard' | 'all' | 'today' | 'awaiting' | 'calendar'>('all');
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+    const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+    const [isSyncingRegular, setIsSyncingRegular] = useState(false);
+    const [selectedProgramFilter, setSelectedProgramFilter] = useState<string>(String(filters?.program_id || 'all'));
+    const [selectedExamPeriod, setSelectedExamPeriod] = useState<'Midterm' | 'Final'>(
+        filters?.exam_type === 'Final' ? 'Final' : 'Midterm'
+    );
+    const [currentPage, setCurrentPage] = useState(1);
+    const ITEMS_PER_PAGE = 15;
+
+    const handleProgramFilterChange = (programId: string) => {
+        setSelectedProgramFilter(programId);
+        router.get(
+            '/operations/exam-monitoring',
+            {
+                ...filters,
+                program_id: programId === 'all' ? undefined : programId,
+            },
+            { preserveState: true, preserveScroll: true }
+        );
+    };
+
+    const existingCountForPeriod = useMemo(() => {
+        return exams.filter((e) => {
+            const matchesPeriod = e.exam_type === selectedExamPeriod;
+            const matchesProgram =
+                selectedProgramFilter === 'all' || String(e.program?.id || '') === selectedProgramFilter;
+            return matchesPeriod && matchesProgram;
+        }).length;
+    }, [exams, selectedExamPeriod, selectedProgramFilter]);
+
+    const executeSyncSameAsRegular = () => {
+        setIsSyncingRegular(true);
+        router.post(
+            '/operations/exam-monitoring/sync-regular-schedule',
+            {
+                exam_type: selectedExamPeriod,
+                program_id: selectedProgramFilter !== 'all' ? Number(selectedProgramFilter) : undefined,
+            },
+            {
+                preserveScroll: true,
+                onSuccess: () => {
+                    setActiveTab('all');
+                    setFilterExamType(selectedExamPeriod);
+                    setIsSyncWarningOpen(false);
+                },
+                onFinish: () => setIsSyncingRegular(false),
+            }
+        );
+    };
+
+    const handleSyncSameAsRegular = () => {
+        if (existingCountForPeriod > 0) {
+            setIsSyncWarningOpen(true);
+            return;
+        }
+        executeSyncSameAsRegular();
+    };
     const [selectedExamForConducted, setSelectedExamForConducted] = useState<ExamSchedule | null>(null);
     const [selectedExamForNotConducted, setSelectedExamForNotConducted] = useState<ExamSchedule | null>(null);
     const [selectedExamForReschedule, setSelectedExamForReschedule] = useState<ExamSchedule | null>(null);
@@ -126,6 +199,12 @@ export default function ExamMonitoringIndex({
     const [searchTerm, setSearchTerm] = useState(filters.search || '');
     const [filterStatus, setFilterStatus] = useState(filters.status || 'all');
     const [filterExamType, setFilterExamType] = useState(filters.exam_type || 'all');
+    const [filterComponent, setFilterComponent] = useState<'all' | 'Lecture' | 'Laboratory'>('all');
+    const [isBulkUpdating, setIsBulkUpdating] = useState(false);
+    const [selectedExamIds, setSelectedExamIds] = useState<number[]>([]);
+    const [isRemoveAllModalOpen, setIsRemoveAllModalOpen] = useState(false);
+    const [selectedExamForRemove, setSelectedExamForRemove] = useState<ExamSchedule | null>(null);
+    const [isSyncWarningOpen, setIsSyncWarningOpen] = useState(false);
 
     // Create Exam Form
     const [createForm, setCreateForm] = useState({
@@ -184,6 +263,20 @@ export default function ExamMonitoringIndex({
         }
     };
 
+    const duplicateExamInCreateForm = useMemo(() => {
+        const code = createForm.course_code.trim().toLowerCase();
+        const section = createForm.section.trim().toLowerCase();
+        if (!code || !section) return null;
+        return (
+            exams.find(
+                (e) =>
+                    e.course_code.trim().toLowerCase() === code &&
+                    e.section.trim().toLowerCase() === section &&
+                    e.exam_type === createForm.exam_type
+            ) || null
+        );
+    }, [exams, createForm.course_code, createForm.section, createForm.exam_type]);
+
     const handleCreateExam = (e: React.FormEvent) => {
         e.preventDefault();
         router.post('/operations/exam-monitoring', createForm, {
@@ -239,10 +332,93 @@ export default function ExamMonitoringIndex({
 
             const matchesStatus = filterStatus === 'all' || e.status === filterStatus;
             const matchesType = filterExamType === 'all' || e.exam_type === filterExamType;
+            const resolvedComponent =
+                e.component_type && e.component_type.trim() !== ''
+                    ? e.component_type
+                    : /\b(lab|clr|comlab|laboratory)\b/i.test(e.room_name || '')
+                        ? 'Laboratory'
+                        : 'Lecture';
+            const matchesComponent =
+                filterComponent === 'all' ||
+                resolvedComponent.toLowerCase() === filterComponent.toLowerCase();
 
-            return matchesSearch && matchesStatus && matchesType;
+            return matchesSearch && matchesStatus && matchesType && matchesComponent;
         });
-    }, [exams, searchTerm, filterStatus, filterExamType]);
+    }, [exams, searchTerm, filterStatus, filterExamType, filterComponent]);
+
+    const activeTableExams = useMemo(() => {
+        if (activeTab === 'today') return todayExams;
+        if (activeTab === 'awaiting') return awaitingExams;
+        return displayedExams;
+    }, [activeTab, todayExams, awaitingExams, displayedExams]);
+
+    useEffect(() => {
+        setCurrentPage(1);
+        setSelectedExamIds([]);
+    }, [activeTab, searchTerm, filterStatus, filterExamType, filterComponent]);
+
+    const totalPages = Math.max(1, Math.ceil(activeTableExams.length / ITEMS_PER_PAGE));
+    const safeCurrentPage = Math.min(currentPage, totalPages);
+    const paginatedExams = useMemo(() => {
+        const start = (safeCurrentPage - 1) * ITEMS_PER_PAGE;
+        return activeTableExams.slice(start, start + ITEMS_PER_PAGE);
+    }, [activeTableExams, safeCurrentPage]);
+
+    const allDisplayedSelected =
+        activeTableExams.length > 0 &&
+        activeTableExams.every((e) => selectedExamIds.includes(e.id));
+
+    const toggleSelectAllDisplayed = () => {
+        if (allDisplayedSelected) {
+            setSelectedExamIds([]);
+        } else {
+            setSelectedExamIds(activeTableExams.map((e) => e.id));
+        }
+    };
+
+    const toggleSelectExam = (id: number) => {
+        setSelectedExamIds((prev) =>
+            prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+        );
+    };
+
+    const targetBulkExamIds = useMemo(
+        () => (selectedExamIds.length > 0 ? selectedExamIds : activeTableExams.map((e) => e.id)),
+        [selectedExamIds, activeTableExams]
+    );
+
+    const handleBulkUpdateStatus = (status: 'Scheduled' | 'Conducted' | 'Not Conducted') => {
+        if (targetBulkExamIds.length === 0) return;
+
+        setIsBulkUpdating(true);
+        router.post(
+            '/operations/exam-monitoring/bulk-status',
+            {
+                status,
+                exam_ids: targetBulkExamIds,
+            },
+            {
+                preserveScroll: true,
+                onSuccess: () => setSelectedExamIds([]),
+                onFinish: () => setIsBulkUpdating(false),
+            }
+        );
+    };
+
+    const handleBulkRemoveAll = () => {
+        if (targetBulkExamIds.length === 0) return;
+
+        setIsBulkUpdating(true);
+        router.delete('/operations/exam-monitoring/bulk-destroy', {
+            data: { exam_ids: targetBulkExamIds },
+            preserveScroll: true,
+            onSuccess: () => {
+                setIsRemoveAllModalOpen(false);
+                setSelectedExamIds([]);
+            },
+            onFinish: () => setIsBulkUpdating(false),
+        });
+    };
 
     const getStatusBadge = (status: ExamSchedule['status']) => {
         switch (status) {
@@ -266,29 +442,103 @@ export default function ExamMonitoringIndex({
             <Head title="Exam Monitoring - Operations Hub - CIDS OfficeHub" />
 
             <div className="flex flex-col gap-6 p-6 font-['Poppins']">
-                {/* Header Area */}
-                <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
-                    <div>
-                        <div className="flex items-center gap-2">
-                            <Badge variant="outline" className="border-primary/40 text-primary text-xs">
-                                Operational Governance
-                            </Badge>
-                            <span className="text-xs text-muted-foreground">
-                                Active Period: {currentPeriod ? `${currentPeriod.academic_year} - ${currentPeriod.semester}` : 'AY 2026-2027'}
-                            </span>
+                {/* Header Area (Clean 2-Row Executive Header) */}
+                <div className="space-y-4">
+                    {/* Top Row: Title + Active Period on Left, Export + Schedule Examination on Right */}
+                    <div className="flex flex-col justify-between gap-4 border-b border-slate-200/90 dark:border-slate-800 pb-4 sm:flex-row sm:items-center">
+                        <div>
+                            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+                                Examination Monitoring
+                            </h1>
+                            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
+                                <span>
+                                    {currentPeriod
+                                        ? `${currentPeriod.academic_year} · ${currentPeriod.semester}`
+                                        : 'AY 2026–2027 · 1st Semester'}
+                                </span>
+                                <span>·</span>
+                                <span className="inline-flex items-center gap-1.5 font-semibold text-slate-600 dark:text-slate-300">
+                                    <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                                    Active period
+                                </span>
+                            </div>
                         </div>
-                        <h1 className="mt-1 text-2xl font-bold tracking-tight text-foreground">
-                            Examination Operations & Monitoring Hub
-                        </h1>
-                        <p className="mt-1 max-w-3xl text-xs text-muted-foreground">
-                            Consolidated tracking of Preliminary, Midterm, and Final examinations across departments.
-                            Auto-flags passed periods as <em>Awaiting Confirmation</em> to verify whether examinations were conducted as planned.
-                        </p>
+
+                        <div className="flex flex-wrap items-center gap-2.5">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => setIsExportModalOpen(true)}
+                                className="h-10 gap-2 rounded-xl border-slate-200 bg-white px-4 text-xs font-bold text-slate-800 shadow-2xs hover:bg-slate-50 cursor-pointer"
+                            >
+                                <Download className="h-4 w-4 text-slate-600" />
+                                <span>Export</span>
+                            </Button>
+                            <Button
+                                type="button"
+                                onClick={() => {
+                                    setCreateForm((prev) => ({ ...prev, exam_type: selectedExamPeriod }));
+                                    setIsCreateModalOpen(true);
+                                }}
+                                className="h-10 gap-2 rounded-xl bg-gradient-to-r from-[#0B3A67] via-[#3A2246] to-[#7B1113] px-5 text-xs font-bold text-white shadow-sm hover:opacity-95 cursor-pointer"
+                            >
+                                <Plus className="h-4 w-4" />
+                                <span>Schedule Examination</span>
+                            </Button>
+                        </div>
                     </div>
 
-                    <div className="flex items-center gap-2.5">
-                        <Button onClick={() => setIsCreateModalOpen(true)} className="gap-1.5 shadow-sm">
-                            <Plus className="h-4 w-4" /> Schedule Examination
+                    {/* Bottom Row: Program & Exam Period Filters on Left, Use Regular Faculty Schedule on Right */}
+                    <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+                        <div className="flex flex-wrap items-end gap-3">
+                            <div className="space-y-1.5">
+                                <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
+                                    Program
+                                </label>
+                                <select
+                                    value={selectedProgramFilter}
+                                    onChange={(e) => handleProgramFilterChange(e.target.value)}
+                                    aria-label="Filter by program"
+                                    className="h-10 w-full sm:w-64 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 text-xs font-semibold text-slate-800 dark:text-slate-100 shadow-2xs focus:border-[#0B3A67] focus:outline-none"
+                                >
+                                    <option value="all">All Programs</option>
+                                    {programs.map((p: any) => (
+                                        <option key={p.id} value={String(p.id)}>
+                                            {p.code} — {p.name}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            <div className="space-y-1.5">
+                                <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
+                                    Exam Period
+                                </label>
+                                <select
+                                    value={selectedExamPeriod}
+                                    onChange={(e) => {
+                                        const next = e.target.value as 'Midterm' | 'Final';
+                                        setSelectedExamPeriod(next);
+                                        setFilterExamType(next);
+                                    }}
+                                    aria-label="Select exam period"
+                                    className="h-10 w-full sm:w-44 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 text-xs font-semibold text-slate-800 dark:text-slate-100 shadow-2xs focus:border-[#0B3A67] focus:outline-none"
+                                >
+                                    <option value="Midterm">Midterm Exam</option>
+                                    <option value="Final">Final Exam</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <Button
+                            type="button"
+                            variant="outline"
+                            disabled={isSyncingRegular}
+                            onClick={handleSyncSameAsRegular}
+                            className="h-10 gap-2 rounded-xl border-slate-200 bg-white px-4 text-xs font-bold text-slate-800 shadow-2xs hover:border-[#0B3A67] hover:text-[#0B3A67] cursor-pointer"
+                        >
+                            <Calendar className="h-4 w-4 text-slate-600" />
+                            <span>{isSyncingRegular ? 'Syncing...' : 'Use Regular Faculty Schedule'}</span>
                         </Button>
                     </div>
                 </div>
@@ -531,6 +781,16 @@ export default function ExamMonitoringIndex({
                             <div className="flex flex-wrap items-center gap-2">
                                 <select
                                     className="rounded-md border border-input bg-background px-3 py-1.5 text-xs h-9"
+                                    value={filterComponent}
+                                    onChange={(e) => setFilterComponent(e.target.value as 'all' | 'Lecture' | 'Laboratory')}
+                                >
+                                    <option value="all">All Schedules</option>
+                                    <option value="Lecture">Lecture Exam</option>
+                                    <option value="Laboratory">Lab Exam</option>
+                                </select>
+
+                                <select
+                                    className="rounded-md border border-input bg-background px-3 py-1.5 text-xs h-9"
                                     value={filterStatus}
                                     onChange={(e) => setFilterStatus(e.target.value)}
                                 >
@@ -554,6 +814,58 @@ export default function ExamMonitoringIndex({
                                     <option value="Practical/Laboratory Exam">Practical / Lab</option>
                                     <option value="Quiz/Departmental Exam">Quiz / Departmental</option>
                                 </select>
+
+                                <div className="flex flex-wrap items-center gap-1.5 pl-1 border-l border-border/50">
+                                    {selectedExamIds.length > 0 && (
+                                        <span className="text-[11px] font-bold text-[#0B3A67] dark:text-sky-400 px-1.5">
+                                            {selectedExamIds.length} selected
+                                        </span>
+                                    )}
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={isBulkUpdating || targetBulkExamIds.length === 0}
+                                        onClick={() => handleBulkUpdateStatus('Scheduled')}
+                                        className="h-9 text-xs border-blue-500/40 text-blue-700 hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-blue-950/30"
+                                    >
+                                        <CalendarCheck className="mr-1.5 h-3.5 w-3.5" />
+                                        {selectedExamIds.length > 0 ? 'Mark Scheduled' : 'Mark All Scheduled'}
+                                    </Button>
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={isBulkUpdating || targetBulkExamIds.length === 0}
+                                        onClick={() => handleBulkUpdateStatus('Conducted')}
+                                        className="h-9 text-xs border-emerald-500/40 text-emerald-700 hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-950/30"
+                                    >
+                                        <Check className="mr-1.5 h-3.5 w-3.5" />
+                                        {selectedExamIds.length > 0 ? 'Mark Conducted' : 'Mark All Conducted'}
+                                    </Button>
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={isBulkUpdating || targetBulkExamIds.length === 0}
+                                        onClick={() => handleBulkUpdateStatus('Not Conducted')}
+                                        className="h-9 text-xs border-rose-500/40 text-rose-700 hover:bg-rose-50 dark:text-rose-300 dark:hover:bg-rose-950/30"
+                                    >
+                                        <XCircle className="mr-1.5 h-3.5 w-3.5" />
+                                        {selectedExamIds.length > 0 ? 'Mark Not Conducted' : 'Mark All Not Conducted'}
+                                    </Button>
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={isBulkUpdating || targetBulkExamIds.length === 0}
+                                        onClick={() => setIsRemoveAllModalOpen(true)}
+                                        className="h-9 text-xs border-red-500/40 text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950/30"
+                                    >
+                                        <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                                        {selectedExamIds.length > 0 ? `Remove (${selectedExamIds.length})` : 'Remove All'}
+                                    </Button>
+                                </div>
                             </div>
                         </div>
 
@@ -562,25 +874,47 @@ export default function ExamMonitoringIndex({
                             <table className="w-full text-left text-xs border-collapse">
                                 <thead>
                                     <tr className="border-b border-border/40 bg-muted/40 font-semibold uppercase text-[11px] text-muted-foreground">
+                                        <th className="py-3 pl-4 pr-2 w-10">
+                                            <input
+                                                type="checkbox"
+                                                checked={allDisplayedSelected}
+                                                onChange={toggleSelectAllDisplayed}
+                                                aria-label="Select all schedules"
+                                                className="h-4 w-4 rounded border-slate-300 text-[#0B3A67] focus:ring-[#0B3A67] cursor-pointer"
+                                            />
+                                        </th>
                                         <th className="py-3 px-4">Course &amp; Section</th>
                                         <th className="py-3 px-4">Exam Type</th>
                                         <th className="py-3 px-4">Date &amp; Time</th>
                                         <th className="py-3 px-4">Room / Lab</th>
                                         <th className="py-3 px-4">Assigned Faculty</th>
-                                        <th className="py-3 px-4">Status</th>
-                                        <th className="py-3 px-4 text-right">Actions</th>
+                                        <th className="py-3 px-4 w-12 text-right"></th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-border/40">
-                                    {(activeTab === 'today' ? todayExams : activeTab === 'awaiting' ? awaitingExams : displayedExams).length === 0 ? (
+                                    {activeTableExams.length === 0 ? (
                                         <tr>
                                             <td colSpan={7} className="py-8 text-center text-muted-foreground text-xs">
                                                 No examinations found matching the selected filter criteria.
                                             </td>
                                         </tr>
                                     ) : (
-                                        (activeTab === 'today' ? todayExams : activeTab === 'awaiting' ? awaitingExams : displayedExams).map((exam) => (
-                                            <tr key={exam.id} className="hover:bg-muted/20 transition-colors">
+                                        paginatedExams.map((exam) => (
+                                            <tr
+                                                key={exam.id}
+                                                className={`hover:bg-muted/20 transition-colors ${
+                                                    selectedExamIds.includes(exam.id) ? 'bg-sky-50/50 dark:bg-sky-950/20' : ''
+                                                }`}
+                                            >
+                                                <td className="py-3 pl-4 pr-2">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={selectedExamIds.includes(exam.id)}
+                                                        onChange={() => toggleSelectExam(exam.id)}
+                                                        aria-label={`Select ${exam.course_code} ${exam.section}`}
+                                                        className="h-4 w-4 rounded border-slate-300 text-[#0B3A67] focus:ring-[#0B3A67] cursor-pointer"
+                                                    />
+                                                </td>
                                                 <td className="py-3 px-4">
                                                     <span className="font-bold text-foreground block">{exam.course_code}</span>
                                                     <span className="text-[11px] text-muted-foreground">{exam.course_title} • <strong>{exam.section}</strong></span>
@@ -626,22 +960,22 @@ export default function ExamMonitoringIndex({
                                                     )}
                                                 </td>
 
-                                                <td className="py-3 px-4">
-                                                    {getStatusBadge(exam.status)}
-                                                    {exam.attendance_count && (
-                                                        <span className="block text-[10px] text-muted-foreground mt-0.5">
-                                                            {exam.attendance_count} students
-                                                        </span>
-                                                    )}
-                                                </td>
-
                                                 <td className="py-3 px-4 text-right">
-                                                    <div className="flex items-center justify-end gap-1.5">
-                                                        {exam.status !== 'Conducted' && (
+                                                    <DropdownMenu>
+                                                        <DropdownMenuTrigger asChild>
                                                             <Button
-                                                                size="sm"
-                                                                variant="outline"
-                                                                className="h-7 text-[11px] border-emerald-500/40 text-emerald-700 hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-950/30"
+                                                                type="button"
+                                                                size="icon"
+                                                                variant="ghost"
+                                                                className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                                                                aria-label="Exam actions"
+                                                            >
+                                                                <MoreVertical className="h-4 w-4" />
+                                                            </Button>
+                                                        </DropdownMenuTrigger>
+                                                        <DropdownMenuContent align="end" className="w-44">
+                                                            <DropdownMenuItem
+                                                                className="text-emerald-700 dark:text-emerald-300 cursor-pointer"
                                                                 onClick={() => {
                                                                     setSelectedExamForConducted(exam);
                                                                     setConductedForm({
@@ -653,26 +987,18 @@ export default function ExamMonitoringIndex({
                                                                     });
                                                                 }}
                                                             >
-                                                                <Check className="mr-1 h-3 w-3" /> Conducted
-                                                            </Button>
-                                                        )}
-
-                                                        {exam.status !== 'Not Conducted' && exam.status !== 'Conducted' && (
-                                                            <Button
-                                                                size="sm"
-                                                                variant="outline"
-                                                                className="h-7 text-[11px] border-rose-500/40 text-rose-700 hover:bg-rose-50 dark:text-rose-300 dark:hover:bg-rose-950/30"
+                                                                <Check className="mr-2 h-3.5 w-3.5" />
+                                                                Conducted
+                                                            </DropdownMenuItem>
+                                                            <DropdownMenuItem
+                                                                className="text-rose-700 dark:text-rose-300 cursor-pointer"
                                                                 onClick={() => setSelectedExamForNotConducted(exam)}
                                                             >
-                                                                <XCircle className="mr-1 h-3 w-3" /> Not Conducted
-                                                            </Button>
-                                                        )}
-
-                                                        {exam.status !== 'Conducted' && (
-                                                            <Button
-                                                                size="sm"
-                                                                variant="ghost"
-                                                                className="h-7 text-[11px]"
+                                                                <XCircle className="mr-2 h-3.5 w-3.5" />
+                                                                Not Conducted
+                                                            </DropdownMenuItem>
+                                                            <DropdownMenuItem
+                                                                className="cursor-pointer"
                                                                 onClick={() => {
                                                                     setSelectedExamForReschedule(exam);
                                                                     setRescheduleForm({
@@ -684,16 +1010,65 @@ export default function ExamMonitoringIndex({
                                                                     });
                                                                 }}
                                                             >
+                                                                <Calendar className="mr-2 h-3.5 w-3.5" />
                                                                 Reschedule
-                                                            </Button>
-                                                        )}
-                                                    </div>
+                                                            </DropdownMenuItem>
+                                                            <DropdownMenuItem
+                                                                className="text-red-700 dark:text-red-400 cursor-pointer"
+                                                                onClick={() => setSelectedExamForRemove(exam)}
+                                                            >
+                                                                <Trash2 className="mr-2 h-3.5 w-3.5" />
+                                                                Remove Schedule
+                                                            </DropdownMenuItem>
+                                                        </DropdownMenuContent>
+                                                    </DropdownMenu>
                                                 </td>
                                             </tr>
                                         ))
                                     )}
                                 </tbody>
                             </table>
+
+                            {activeTableExams.length > ITEMS_PER_PAGE && (
+                                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-t border-border/40 bg-muted/20 px-4 py-3 text-xs">
+                                    <span className="text-muted-foreground">
+                                        Showing{' '}
+                                        <strong className="text-foreground">
+                                            {(safeCurrentPage - 1) * ITEMS_PER_PAGE + 1}
+                                        </strong>
+                                        –
+                                        <strong className="text-foreground">
+                                            {Math.min(safeCurrentPage * ITEMS_PER_PAGE, activeTableExams.length)}
+                                        </strong>{' '}
+                                        of <strong className="text-foreground">{activeTableExams.length}</strong> schedules
+                                    </span>
+                                    <div className="flex items-center gap-2">
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={safeCurrentPage <= 1}
+                                            onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                                            className="h-8 px-3 text-xs"
+                                        >
+                                            Previous
+                                        </Button>
+                                        <span className="text-xs font-semibold text-foreground">
+                                            Page {safeCurrentPage} of {totalPages}
+                                        </span>
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={safeCurrentPage >= totalPages}
+                                            onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                                            className="h-8 px-3 text-xs"
+                                        >
+                                            Next
+                                        </Button>
+                                    </div>
+                                </div>
+                            )}
                         </div>
                     </div>
                 )}
@@ -883,6 +1258,26 @@ export default function ExamMonitoringIndex({
                                 </select>
                             </div>
                         </div>
+
+                        {duplicateExamInCreateForm && (
+                            <div className="flex items-start gap-2.5 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
+                                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+                                <div>
+                                    <p className="font-bold">Duplicate Schedule Warning</p>
+                                    <p className="mt-0.5 leading-relaxed">
+                                        A <strong>{createForm.exam_type}</strong> exam for{' '}
+                                        <strong>
+                                            {duplicateExamInCreateForm.course_code} ({duplicateExamInCreateForm.section})
+                                        </strong>{' '}
+                                        is already scheduled on{' '}
+                                        <strong>{new Date(duplicateExamInCreateForm.exam_date).toLocaleDateString()}</strong>{' '}
+                                        ({duplicateExamInCreateForm.start_time.substring(0, 5)}–
+                                        {duplicateExamInCreateForm.end_time.substring(0, 5)}, {duplicateExamInCreateForm.room_name}).
+                                        Submitting again will create a duplicate entry.
+                                    </p>
+                                </div>
+                            </div>
+                        )}
 
                         <div className="space-y-1">
                             <Label className="text-xs">Special Instructions / Remarks</Label>
@@ -1100,6 +1495,136 @@ export default function ExamMonitoringIndex({
                     </form>
                 </DialogContent>
             </Dialog>
+
+            <Dialog open={isSyncWarningOpen} onOpenChange={setIsSyncWarningOpen}>
+                <DialogContent className="sm:max-w-md font-['Poppins']">
+                    <DialogHeader>
+                        <DialogTitle className="flex items-center gap-2 text-amber-700 dark:text-amber-400">
+                            <AlertTriangle className="h-5 w-5" />
+                            Existing {selectedExamPeriod} Schedules Detected
+                        </DialogTitle>
+                        <DialogDescription className="text-xs leading-relaxed">
+                            There {existingCountForPeriod === 1 ? 'is' : 'are'} already{' '}
+                            <strong>{existingCountForPeriod}</strong> <strong>{selectedExamPeriod}</strong> exam schedule
+                            {existingCountForPeriod === 1 ? '' : 's'} generated
+                            {selectedProgramFilter !== 'all' ? ' for the selected program' : ''}.
+                            Clicking <strong>Use Regular Faculty Schedule</strong> again will overwrite/update matching course
+                            schedules from the regular timetable. Do you want to proceed?
+                        </DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter className="pt-2">
+                        <Button
+                            type="button"
+                            variant="outline"
+                            disabled={isSyncingRegular}
+                            onClick={() => setIsSyncWarningOpen(false)}
+                        >
+                            Cancel
+                        </Button>
+                        <Button
+                            type="button"
+                            disabled={isSyncingRegular}
+                            onClick={executeSyncSameAsRegular}
+                            className="bg-amber-600 hover:bg-amber-700 text-white"
+                        >
+                            {isSyncingRegular ? 'Syncing...' : 'Proceed Anyway'}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+
+            <Dialog open={!!selectedExamForRemove} onOpenChange={(open) => !open && setSelectedExamForRemove(null)}>
+                <DialogContent className="sm:max-w-md font-['Poppins']">
+                    <DialogHeader>
+                        <DialogTitle className="text-red-700 dark:text-red-400">Remove Exam Schedule?</DialogTitle>
+                        <DialogDescription className="text-xs">
+                            This will permanently remove{' '}
+                            <strong>
+                                {selectedExamForRemove?.course_code} ({selectedExamForRemove?.section})
+                            </strong>
+                            . This action cannot be undone.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter className="pt-2">
+                        <Button
+                            type="button"
+                            variant="outline"
+                            disabled={isBulkUpdating}
+                            onClick={() => setSelectedExamForRemove(null)}
+                        >
+                            Cancel
+                        </Button>
+                        <Button
+                            type="button"
+                            disabled={isBulkUpdating}
+                            onClick={() => {
+                                if (!selectedExamForRemove) return;
+                                setIsBulkUpdating(true);
+                                router.delete('/operations/exam-monitoring/bulk-destroy', {
+                                    data: { exam_ids: [selectedExamForRemove.id] },
+                                    preserveScroll: true,
+                                    onSuccess: () => setSelectedExamForRemove(null),
+                                    onFinish: () => setIsBulkUpdating(false),
+                                });
+                            }}
+                            className="bg-red-600 hover:bg-red-700 text-white"
+                        >
+                            {isBulkUpdating ? 'Removing...' : 'Yes, Remove'}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+
+            <Dialog open={isRemoveAllModalOpen} onOpenChange={setIsRemoveAllModalOpen}>
+                <DialogContent className="sm:max-w-md font-['Poppins']">
+                    <DialogHeader>
+                        <DialogTitle className="text-red-700 dark:text-red-400">
+                            {selectedExamIds.length > 0 ? 'Remove Selected Schedules?' : 'Remove All Displayed Schedules?'}
+                        </DialogTitle>
+                        <DialogDescription className="text-xs">
+                            This will permanently remove <strong>{targetBulkExamIds.length}</strong> examination schedule
+                            {targetBulkExamIds.length === 1 ? '' : 's'}
+                            {selectedExamIds.length > 0 ? ' you selected' : ' currently shown in the table'}. This action cannot be undone.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter className="pt-2">
+                        <Button
+                            type="button"
+                            variant="outline"
+                            disabled={isBulkUpdating}
+                            onClick={() => setIsRemoveAllModalOpen(false)}
+                        >
+                            Cancel
+                        </Button>
+                        <Button
+                            type="button"
+                            disabled={isBulkUpdating}
+                            onClick={handleBulkRemoveAll}
+                            className="bg-red-600 hover:bg-red-700 text-white"
+                        >
+                            {isBulkUpdating
+                                ? 'Removing...'
+                                : selectedExamIds.length > 0
+                                    ? `Yes, Remove (${targetBulkExamIds.length})`
+                                    : 'Yes, Remove All'}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+
+            <ExamMonitoringExportModal
+                open={isExportModalOpen}
+                onOpenChange={setIsExportModalOpen}
+                exams={exams}
+                programs={programs}
+                academicPeriodLabel={
+                    currentPeriod ? `${currentPeriod.academic_year} | ${currentPeriod.semester}` : 'AY 2026-2027'
+                }
+                initialProgramId={selectedProgramFilter}
+                initialExamType={selectedExamPeriod}
+                collegeName={college?.name}
+                collegeLogoUrl={college?.logo_url || undefined}
+            />
         </AppLayout>
     );
 }

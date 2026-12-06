@@ -279,6 +279,7 @@ export default function TvDisplay({ slides, data, current_term, settings, channe
                 {!currentSlide.is_spotlight && currentSlide.type === SLIDE_TYPES.five && <SlideFive data={data.slide5} isDark={isDark} />}
                 {!currentSlide.is_spotlight && (currentSlide.type === SLIDE_TYPES.six || currentSlide.type.includes('Class Monitoring') || currentSlide.type.includes('Faculty Attendance')) && <SlideSix data={data.slide6} isDark={isDark} isPaused={isPaused} />}
                 {!currentSlide.is_spotlight && currentSlide.type === SLIDE_TYPES.seven && <SlideSeven data={data.slide7} isDark={isDark} />}
+                {!currentSlide.is_spotlight && currentSlide.type === 'Exam Monitoring' && <SlideExamMonitoring data={data.exam_monitoring} isDark={isDark} />}
                 {!currentSlide.is_spotlight && currentSlide.type === SLIDE_TYPES.eight && <SlideEight data={data.slide8} isDark={isDark} />}
                 {!currentSlide.is_spotlight && (currentSlide.type === SLIDE_TYPES.nine || currentSlide.type.includes('Compliance Tracker')) && <SlideNine data={data.slide9} isDark={isDark} />}
                 {!currentSlide.is_spotlight && (currentSlide.type === SLIDE_TYPES.ten || currentSlide.type.includes('Tasks & Projects') || currentSlide.type.includes('Tasks and Projects')) && <SlideTen data={data.slide10} isDark={isDark} />}
@@ -4122,6 +4123,10 @@ function SlideSeven({ data, isDark = false }: { data: any; isDark?: boolean }) {
     };
     const day = data?.day || 'Tuesday';
     const currentTime = data?.current_time || '';
+    const examBanner = data?.exam_week_banner || null;
+    const isExamWeekActive = Boolean(examBanner?.is_active);
+    const examSchedules = examBanner?.exam_schedules || [];
+    const showRegularDuringExam = !isExamWeekActive || Boolean(examBanner?.show_regular_schedule);
 
     const timetable = useMemo(
         () =>
@@ -4135,7 +4140,114 @@ function SlideSeven({ data, isDark = false }: { data: any; isDark?: boolean }) {
 
     return (
         <div className="flex h-full min-h-0 flex-1 flex-col gap-3.5 select-none overflow-hidden">
-            {/* Top 4 KPI Cards */}
+            {/* Exam Week Banner (Displayed below slide title during Midterm / Final Exam Week) */}
+            {isExamWeekActive && (
+                <div className="shrink-0 rounded-2xl bg-gradient-to-r from-[#0B3A67] via-[#3A2246] to-[#7B1113] px-5 py-3 text-white shadow-md border border-white/15 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/15 border border-white/20">
+                            <CalendarIcon size={20} className="text-amber-300" />
+                        </div>
+                        <div>
+                            <p className="text-base sm:text-lg font-black uppercase tracking-wider leading-tight text-white">
+                                {examBanner.banner_text || 'EXAM WEEK'}
+                            </p>
+                            {examBanner.date_range_label && (
+                                <p className="text-xs sm:text-sm font-semibold text-white/85 mt-0.5">
+                                    {examBanner.date_range_label}
+                                </p>
+                            )}
+                        </div>
+                    </div>
+                    <span className="rounded-full bg-white/15 border border-white/25 px-3 py-1 text-xs font-extrabold uppercase tracking-wider text-amber-200">
+                        {examBanner.exam_type ? `${examBanner.exam_type} Examination Schedule` : 'Examination Period'}
+                    </span>
+                </div>
+            )}
+
+            {/* Published Exam Schedule View During Exam Week */}
+            {isExamWeekActive && (
+                <div
+                    className={cn(
+                        'rounded-2xl bg-white dark:bg-[#131b2e] border border-slate-200/80 dark:border-white/10 shadow-xs overflow-hidden flex flex-col min-h-0',
+                        showRegularDuringExam ? 'max-h-[46%] shrink-0' : 'flex-1'
+                    )}
+                >
+                    <div className="flex items-center justify-between border-b border-slate-100 dark:border-white/10 px-4 py-2.5 bg-slate-50/80 dark:bg-white/5 shrink-0">
+                        <span className="text-xs font-black uppercase tracking-wider text-[#0B3A67] dark:text-sky-300">
+                            Published {examBanner.exam_type || ''} Exam Schedule
+                        </span>
+                        <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                            {examSchedules.length} {examSchedules.length === 1 ? 'assignment' : 'assignments'}
+                        </span>
+                    </div>
+
+                    {examBanner.exam_schedule_published && examSchedules.length > 0 ? (
+                        <div className="flex-1 overflow-y-auto">
+                            <table className="w-full text-left text-xs border-collapse">
+                                <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800/90 text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                                    <tr>
+                                        <th className="px-4 py-2">Date</th>
+                                        <th className="px-3 py-2">Time</th>
+                                        <th className="px-3 py-2">Course</th>
+                                        <th className="px-3 py-2">Section</th>
+                                        <th className="px-3 py-2">Room</th>
+                                        <th className="px-4 py-2">Assigned Faculty</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100 dark:divide-white/5">
+                                    {examSchedules.map((es: any) => (
+                                        <tr key={es.id} className="hover:bg-slate-50/80 dark:hover:bg-white/5">
+                                            <td className="px-4 py-2.5 font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap">
+                                                {es.exam_date_label}
+                                            </td>
+                                            <td className="px-3 py-2.5 font-semibold text-[#0B3A67] dark:text-sky-300 whitespace-nowrap">
+                                                {es.time_range}
+                                            </td>
+                                            <td className="px-3 py-2.5">
+                                                <span className="font-extrabold text-slate-900 dark:text-white">{es.course_code}</span>
+                                                {es.course_title && (
+                                                    <span className="ml-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                                                        {es.course_title}
+                                                    </span>
+                                                )}
+                                            </td>
+                                            <td className="px-3 py-2.5 font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                                                {es.section}
+                                            </td>
+                                            <td className="px-3 py-2.5 font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                                                {es.room_name}
+                                            </td>
+                                            <td className="px-4 py-2.5 font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap">
+                                                {es.faculty_name}
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    ) : (
+                        <div className="flex flex-1 items-center justify-center p-8 text-center">
+                            <p className="text-sm font-bold text-slate-500 dark:text-slate-300">
+                                {examBanner.pending_message || 'Exam schedule has yet to be published.'}
+                            </p>
+                        </div>
+                    )}
+                </div>
+            )}
+
+            {/* Reference Label when Regular Schedule is kept visible during Exam Week */}
+            {isExamWeekActive && showRegularDuringExam && (
+                <div className="shrink-0 flex items-center justify-between rounded-xl border border-amber-300/60 bg-amber-50/90 dark:bg-amber-950/30 px-4 py-2">
+                    <span className="text-xs font-extrabold text-amber-900 dark:text-amber-200">
+                        {examBanner.regular_schedule_label || 'Regular Faculty Schedule — for reference during exam week'}
+                    </span>
+                </div>
+            )}
+
+            {/* Top 4 KPI Cards (hidden during Exam Week; restored once Exam Week ends) */}
+            {showRegularDuringExam && (
+            <>
+            {!isExamWeekActive && (
             <div className="grid grid-cols-4 gap-3.5 shrink-0">
                 {/* 1. Total classes */}
                 <div className="rounded-2xl p-3.5 sm:p-4 bg-white dark:bg-[#131b2e] border border-slate-200/80 dark:border-white/10 shadow-[0_2px_12px_rgba(0,0,0,0.03)] flex items-center justify-between gap-3">
@@ -4229,6 +4341,7 @@ function SlideSeven({ data, isDark = false }: { data: any; isDark?: boolean }) {
                     </div>
                 </div>
             </div>
+            )}
 
             {/* Bottom Row: In Session & Faculty Teaching (Left) + Full Timetable (Right) */}
             <div className="grid h-full min-h-0 flex-1 grid-cols-12 gap-3.5">
@@ -4463,6 +4576,8 @@ function SlideSeven({ data, isDark = false }: { data: any; isDark?: boolean }) {
                     </div>
                 </div>
             </div>
+            </>
+            )}
         </div>
     );
 }
@@ -7126,6 +7241,352 @@ function SlideFourteen({ data, isDark }: { data: any; isDark: boolean }) {
                     </div>
                 </div>
             </div>
+        </div>
+    );
+}
+
+/* ============================================================================
+   DEDICATED SLIDE: EXAM MONITORING (College-Scoped Bento Box Layout)
+   ============================================================================ */
+function ExamFacultyAvatar({
+    name,
+    avatar,
+    size = 'md',
+}: {
+    name?: string;
+    avatar?: string | null;
+    size?: 'sm' | 'md';
+}) {
+    const initials = (name || 'TB')
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((part) => part[0]?.toUpperCase() || '')
+        .join('');
+
+    const dim = size === 'sm' ? 'h-7 w-7 text-[10px]' : 'h-9 w-9 text-xs';
+
+    if (avatar) {
+        return (
+            <img
+                src={avatar}
+                alt={name || 'Faculty'}
+                className={`${dim} rounded-full object-cover ring-2 ring-slate-200 dark:ring-slate-700 shrink-0 bg-slate-100`}
+            />
+        );
+    }
+
+    return (
+        <div
+            className={`${dim} rounded-full bg-[#0B3A67] text-white font-extrabold flex items-center justify-center ring-2 ring-slate-200 dark:ring-slate-700 shrink-0`}
+        >
+            {initials || 'FP'}
+        </div>
+    );
+}
+
+function SlideExamMonitoring({ data, isDark = false }: { data?: any; isDark?: boolean }) {
+    const exams: any[] = Array.isArray(data?.exams) ? data.exams : [];
+    const headerLabel: string | null = data?.header_label || null;
+    const collegeCode: string = data?.college_code || 'CIDS';
+    const banner = data?.exam_week_banner;
+
+    const inSessionExams = exams.filter((e: any) => e.is_in_session);
+    const todayExams = exams.filter((e: any) => e.is_today);
+    const timetableExams = exams.slice(0, 10);
+
+    const surface = isDark
+        ? 'bg-slate-900/95 border-slate-800 text-slate-100'
+        : 'bg-white border-slate-200/90 text-slate-900';
+
+    return (
+        <div
+            className={`w-full h-full flex flex-col p-5 gap-4 overflow-hidden ${
+                isDark ? 'bg-slate-950 text-slate-100' : 'bg-[#F2F5F9] text-slate-900'
+            }`}
+        >
+            {/* Top Bento Header */}
+            <div className="flex items-center justify-between gap-4 shrink-0">
+                <div className="min-w-0">
+                    <div className="flex items-center gap-3 flex-wrap">
+                        <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-extrabold tracking-wide bg-[#0B3A67] text-white shadow-2xs">
+                            {collegeCode}
+                        </span>
+                        <h2 className="text-2xl font-black tracking-tight text-slate-900 dark:text-white">
+                            Examination Monitoring
+                        </h2>
+                        {headerLabel && (
+                            <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-bold bg-[#FEF3C7] text-[#92400E] border border-[#FCD34D] dark:bg-amber-950/60 dark:text-amber-200 dark:border-amber-700">
+                                {headerLabel}
+                            </span>
+                        )}
+                    </div>
+                    {banner?.visible && banner?.label && (
+                        <p className="mt-1 text-xs font-bold text-[#8B1E3F] dark:text-rose-300">
+                            {banner.label}
+                            {banner.date_range_label ? ` · ${banner.date_range_label}` : ''}
+                        </p>
+                    )}
+                </div>
+
+                {/* Compact Live Counters */}
+                <div className="flex items-center gap-2.5 shrink-0">
+                    <div className={`rounded-2xl border px-4 py-2 flex items-center gap-2.5 shadow-2xs ${surface}`}>
+                        <span className="h-2.5 w-2.5 rounded-full bg-emerald-500 animate-pulse" />
+                        <div>
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                In Session
+                            </div>
+                            <div className="text-lg font-black leading-tight text-slate-900 dark:text-white">
+                                {inSessionExams.length}
+                            </div>
+                        </div>
+                    </div>
+                    <div className={`rounded-2xl border px-4 py-2 shadow-2xs ${surface}`}>
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            Today
+                        </div>
+                        <div className="text-lg font-black leading-tight text-slate-900 dark:text-white">
+                            {todayExams.length}
+                        </div>
+                    </div>
+                    <div className={`rounded-2xl border px-4 py-2 shadow-2xs ${surface}`}>
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            Total Exams
+                        </div>
+                        <div className="text-lg font-black leading-tight text-slate-900 dark:text-white">
+                            {exams.length}
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            {/* Bento Grid Body */}
+            {exams.length === 0 ? (
+                <div className={`flex-1 rounded-2xl border flex flex-col items-center justify-center p-8 text-center shadow-sm ${surface}`}>
+                    <p className="text-lg font-extrabold">Exam schedule has yet to be published.</p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                        Once scheduled in Exam Monitoring, college examinations will appear here automatically.
+                    </p>
+                </div>
+            ) : (
+                <div className="flex-1 min-h-0 grid grid-cols-12 gap-4">
+                    {/* Left Column (3 cols): In Session Now + Scheduled for Today */}
+                    <div className="col-span-3 flex flex-col gap-4 min-h-0">
+                        {/* Bento Tile 1: In Session Now */}
+                        <div className={`flex-1 min-h-0 rounded-2xl border overflow-hidden flex flex-col shadow-sm ${surface}`}>
+                            <div className="bg-[#0B3A67] text-white px-4 py-2.5 flex items-center justify-between shrink-0">
+                                <div className="flex items-center gap-2">
+                                    <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse" />
+                                    <h3 className="text-xs font-extrabold uppercase tracking-wider">
+                                        In Session Now
+                                    </h3>
+                                </div>
+                                <span className="text-[11px] font-bold text-sky-100">
+                                    {inSessionExams.length} active
+                                </span>
+                            </div>
+
+                            {inSessionExams.length === 0 ? (
+                                <div className="flex-1 flex flex-col items-center justify-center p-5 text-center">
+                                    <div className="h-12 w-12 rounded-2xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400 mb-3">
+                                        <GraduationCap className="h-6 w-6" />
+                                    </div>
+                                    <p className="text-xs font-extrabold text-slate-800 dark:text-slate-100">
+                                        No Examinations in Session
+                                    </p>
+                                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                                        No examinations are currently in progress at this exact time.
+                                    </p>
+                                </div>
+                            ) : (
+                                <div className="flex-1 overflow-y-auto p-3 space-y-2">
+                                    {inSessionExams.slice(0, 4).map((exam: any) => (
+                                        <div
+                                            key={exam.id}
+                                            className={`rounded-xl border p-2.5 text-xs ${
+                                                isDark
+                                                    ? 'bg-slate-800/70 border-emerald-800/60'
+                                                    : 'bg-emerald-50/50 border-emerald-200/80'
+                                            }`}
+                                        >
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className="font-extrabold truncate">
+                                                    {exam.course_code} · {exam.section}
+                                                </span>
+                                                <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-600 text-white shrink-0">
+                                                    {exam.room_name}
+                                                </span>
+                                            </div>
+                                            <div className="mt-2 flex items-center justify-between gap-2">
+                                                <div className="flex items-center gap-2 min-w-0">
+                                                    <ExamFacultyAvatar name={exam.faculty_name} avatar={exam.faculty_avatar} size="sm" />
+                                                    <span className="text-[11px] font-bold truncate">{exam.faculty_name}</span>
+                                                </div>
+                                                <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 shrink-0">
+                                                    {exam.time_range}
+                                                </span>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+
+                        {/* Bento Tile 2: Scheduled for Today */}
+                        <div className={`flex-1 min-h-0 rounded-2xl border overflow-hidden flex flex-col shadow-sm ${surface}`}>
+                            <div className="bg-[#0B3A67] text-white px-4 py-2.5 flex items-center justify-between shrink-0">
+                                <div className="flex items-center gap-2">
+                                    <CalendarIcon className="h-3.5 w-3.5 text-sky-200" />
+                                    <h3 className="text-xs font-extrabold uppercase tracking-wider">
+                                        Scheduled for Today
+                                    </h3>
+                                </div>
+                                <span className="text-[11px] font-bold text-sky-100">
+                                    {todayExams.length} slot{todayExams.length === 1 ? '' : 's'}
+                                </span>
+                            </div>
+
+                            {todayExams.length === 0 ? (
+                                <div className="flex-1 flex flex-col items-center justify-center p-5 text-center">
+                                    <div className="h-12 w-12 rounded-2xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400 mb-3">
+                                        <CalendarIcon className="h-6 w-6" />
+                                    </div>
+                                    <p className="text-xs font-extrabold text-slate-800 dark:text-slate-100">
+                                        No Examinations Scheduled
+                                    </p>
+                                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                                        No examinations scheduled for today.
+                                    </p>
+                                </div>
+                            ) : (
+                                <div className="flex-1 overflow-y-auto p-3 space-y-2">
+                                    {todayExams.slice(0, 6).map((exam: any) => (
+                                        <div
+                                            key={exam.id}
+                                            className={`rounded-xl border p-2.5 text-xs ${
+                                                isDark
+                                                    ? 'bg-slate-800/60 border-slate-700/80'
+                                                    : 'bg-slate-50/90 border-slate-200/80'
+                                            }`}
+                                        >
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className="font-bold truncate">
+                                                    {exam.course_code} ({exam.section})
+                                                </span>
+                                                <span className="text-[10px] font-extrabold text-[#8B1E3F] dark:text-rose-300 shrink-0">
+                                                    {exam.room_name}
+                                                </span>
+                                            </div>
+                                            <div className="mt-1.5 flex items-center justify-between gap-2">
+                                                <div className="flex items-center gap-1.5 min-w-0">
+                                                    <ExamFacultyAvatar name={exam.faculty_name} avatar={exam.faculty_avatar} size="sm" />
+                                                    <span className="text-[11px] font-semibold truncate">{exam.faculty_name}</span>
+                                                </div>
+                                                <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 shrink-0">
+                                                    {exam.time_range}
+                                                </span>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    </div>
+
+                    {/* Right Column (9 cols): Bento Tile 3 - Examination Timetable & Proctor Assignments */}
+                    <div className={`col-span-9 min-h-0 rounded-2xl border p-4 flex flex-col gap-3 shadow-sm ${surface}`}>
+                        <div className="flex items-center justify-between gap-3 shrink-0">
+                            <div className="flex items-center gap-2.5">
+                                <div className="h-8 w-8 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 flex items-center justify-center text-[#8B1E3F] dark:text-rose-300">
+                                    <CalendarIcon className="h-4 w-4" />
+                                </div>
+                                <div>
+                                    <h3 className="text-sm font-black uppercase tracking-wide text-slate-900 dark:text-white">
+                                        Examination Timetable &amp; Proctor Assignments
+                                    </h3>
+                                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                        Upcoming college examination slots with room allocations and assigned faculty / proctor.
+                                    </p>
+                                </div>
+                            </div>
+                            <span className="text-[11px] font-bold px-3 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700 shrink-0">
+                                Showing {timetableExams.length} of {exams.length}
+                            </span>
+                        </div>
+
+                        <div className="flex-1 min-h-0 overflow-y-auto grid grid-cols-2 gap-3 content-start pr-1">
+                            {timetableExams.map((exam: any) => {
+                                const resolvedComponent =
+                                    exam.component_type ||
+                                    (/\b(lab|clr|comlab|laboratory)\b/i.test(exam.room_name || '') ? 'Lab' : 'Lecture');
+
+                                return (
+                                    <div
+                                        key={exam.id}
+                                        className={`rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors ${
+                                            exam.is_in_session
+                                                ? isDark
+                                                    ? 'bg-emerald-950/35 border-emerald-700/70'
+                                                    : 'bg-emerald-50/60 border-emerald-300'
+                                                : isDark
+                                                    ? 'bg-slate-800/50 border-slate-700/80'
+                                                    : 'bg-white border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)]'
+                                        }`}
+                                    >
+                                        {/* Left Side: Badges, Title, Date & Time */}
+                                        <div className="min-w-0 flex-1 space-y-1">
+                                            <div className="flex items-center gap-1.5 flex-wrap">
+                                                <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-[#0B3A67] text-white">
+                                                    {exam.course_code}
+                                                </span>
+                                                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-600">
+                                                    {exam.section}
+                                                </span>
+                                                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-50 dark:bg-rose-950/60 text-[#8B1E3F] dark:text-rose-300 border border-rose-200/80 dark:border-rose-800">
+                                                    {resolvedComponent === 'Laboratory' ? 'Lab' : resolvedComponent}
+                                                </span>
+                                            </div>
+                                            <p className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                                                {exam.course_title || exam.course_code}
+                                            </p>
+                                            <div className="flex items-center gap-3 text-[10px] text-slate-500 dark:text-slate-400">
+                                                <span className="inline-flex items-center gap-1 font-bold text-slate-700 dark:text-slate-200">
+                                                    <CalendarIcon className="h-3 w-3 text-slate-400" />
+                                                    {exam.exam_date_label}
+                                                </span>
+                                                <span className="inline-flex items-center gap-1 font-mono">
+                                                    <Clock className="h-3 w-3 text-slate-400" />
+                                                    {exam.time_range}
+                                                </span>
+                                            </div>
+                                        </div>
+
+                                        {/* Right Side: Room Pill + Faculty Avatar & Name */}
+                                        <div className="flex flex-col items-end justify-between gap-2 shrink-0 w-[165px]">
+                                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border border-rose-300 bg-rose-50/70 text-[#8B1E3F] dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300">
+                                                <MapPin className="h-2.5 w-2.5" />
+                                                {exam.room_name}
+                                            </span>
+                                            <div className="flex items-center gap-2 w-full justify-end">
+                                                <ExamFacultyAvatar name={exam.faculty_name} avatar={exam.faculty_avatar} />
+                                                <div className="min-w-0 text-left">
+                                                    <div className="text-[9px] uppercase tracking-wider font-bold text-slate-400">
+                                                        Faculty / Proctor
+                                                    </div>
+                                                    <div className="text-[11px] font-extrabold text-slate-900 dark:text-white truncate max-w-[110px]">
+                                                        {exam.faculty_name}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }
