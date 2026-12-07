@@ -130,7 +130,7 @@ export default function TvDisplay({ slides, data, current_term, settings, channe
 
     const toggleDark = () => {
         setIsDark((prev) => {
-            const next = !prev;
+            const next = !prev;c
             if (typeof window !== 'undefined') {
                 localStorage.setItem('officehub_tv_theme', next ? 'dark' : 'light');
             }

@@ -760,6 +760,13 @@ class RequirementController extends Controller
                 $q->whereNull('reconciliation_status')
                     ->orWhere('reconciliation_status', '!=', Submission::RECON_ARCHIVED);
             })
+            ->when(
+                in_array($requirement->submission_scope, [Requirement::SCOPE_PER_COURSE, Requirement::SCOPE_PER_SECTION], true),
+                function ($q) {
+                    $q->whereNotNull('course_code')
+                        ->whereRaw("TRIM(course_code) != ''");
+                }
+            )
             ->get();
 
         $flaggedReconciliationCount = $rawSubmissions
@@ -1989,8 +1996,12 @@ class RequirementController extends Controller
             }
         } elseif ($action === 'verify') {
             $now = Carbon::now();
+            $overrideSubmittedAt = $request->filled('submitted_at') ? Carbon::parse((string) $request->input('submitted_at')) : null;
+            $overrideDeliveryMode = trim((string) $request->input('delivery_mode', '')) ?: null;
+            $overrideRemarks = trim((string) $request->input('remarks', '')) ?: 'Approved and verified.';
+
             foreach ($submissions as $subToVerify) {
-                $submittedAt = $subToVerify->effectiveSubmittedAt() ?? $now;
+                $submittedAt = $overrideSubmittedAt ?? $subToVerify->effectiveSubmittedAt() ?? $now;
                 $effDue = $subToVerify->effectiveDueDate() ?? $dueDate;
                 $isLate = $effDue !== null && $submittedAt->greaterThan($effDue);
 
@@ -2005,14 +2016,35 @@ class RequirementController extends Controller
                     'is_overdue' => false,
                     'reviewer_status' => 'Verified',
                     'reviewer_id' => $actor?->id,
-                    'remarks' => 'Accepted via bulk approval.',
-                    'delivery_mode' => $subToVerify->delivery_mode ?: 'Electronic',
+                    'remarks' => $overrideRemarks,
+                    'delivery_mode' => $overrideDeliveryMode ?: ($subToVerify->delivery_mode ?: 'Electronic'),
                 ]);
 
                 if ($actor) {
-                    $obligationService->recordReview($subToVerify, $actor, 'approved', 'Accepted via bulk approval.');
+                    $obligationService->recordReview($subToVerify, $actor, 'approved', $overrideRemarks);
                 }
             }
+        } elseif ($action === 'return_for_revision') {
+            $remarks = trim((string) $request->input('remarks', '')) ?: 'Returned for revision via bulk review.';
+            foreach ($submissions as $subToReturn) {
+                $subToReturn->update([
+                    'reviewer_status' => 'For Revision',
+                    'workflow_status' => Submission::WORKFLOW_RETURNED,
+                    'submission_state' => 'returned_for_revision',
+                    'status' => 'revision_requested',
+                    'remarks' => $remarks,
+                    'reviewer_comments' => $remarks,
+                    'reviewer_id' => $actor?->id,
+                ]);
+
+                if ($actor) {
+                    $obligationService->recordReview($subToReturn, $actor, 'returned', $remarks);
+                }
+            }
+        } elseif ($action === 'remove') {
+            Submission::where('requirement_id', $requirement->id)
+                ->whereIn('id', $submissionIds)
+                ->delete();
         } elseif ($action === 'send_reminder') {
             $byFaculty = $submissions->groupBy('faculty_id');
             foreach ($byFaculty as $obligations) {

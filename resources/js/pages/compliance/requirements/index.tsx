@@ -39,6 +39,7 @@ import {
     Users,
     ChevronDown,
     FileText,
+    FileCheck2,
     TrendingUp,
     CheckCircle2,
     BarChart3,
@@ -703,41 +704,72 @@ export default function ComplianceManagementIndex({
                     </div>
                 </div>
 
-                {/* Sub-navigation Tabs: Overview vs Requirements */}
-                <div className="flex items-center gap-2 border-b border-zinc-200 dark:border-zinc-800 pb-1">
-                    <button
-                        onClick={() => setMainTab('overview')}
-                        className={cn(
-                            'px-5 py-2 text-sm font-bold rounded-xl transition-all cursor-pointer',
-                            mainTab === 'overview'
-                                ? 'bg-gradient-to-r from-[#0B3A67] to-[#7B1113] text-white shadow-2xs'
-                                : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800/60'
-                        )}
-                    >
-                        Overview
-                    </button>
-                    <button
-                        onClick={() => setMainTab('requirements')}
-                        className={cn(
-                            'px-5 py-2 text-sm font-bold rounded-xl transition-all cursor-pointer',
-                            mainTab === 'requirements'
-                                ? 'bg-gradient-to-r from-[#0B3A67] to-[#7B1113] text-white shadow-2xs'
-                                : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800/60'
-                        )}
-                    >
-                        Requirements
-                    </button>
-                    <button
-                        onClick={() => setMainTab('templates')}
-                        className={cn(
-                            'px-5 py-2 text-sm font-bold rounded-xl transition-all cursor-pointer',
-                            mainTab === 'templates'
-                                ? 'bg-gradient-to-r from-[#0B3A67] to-[#7B1113] text-white shadow-2xs'
-                                : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800/60'
-                        )}
-                    >
-                        Requirement Templates ({requirementTemplates.length})
-                    </button>
+                {/* Sub-navigation Tabs: Overview | Requirements | Requirement Templates */}
+                <div className="flex flex-wrap items-center gap-1 border-b border-slate-200 dark:border-zinc-800">
+                    {(
+                        [
+                            { key: 'overview', label: 'Overview', icon: LayoutGrid },
+                            { key: 'requirements', label: 'Requirements', icon: FileCheck2 },
+                            {
+                                key: 'templates',
+                                label: 'Requirement Templates',
+                                icon: Layers,
+                                count: requirementTemplates.length,
+                            },
+                        ] as const
+                    ).map((tab, idx) => {
+                        const Icon = tab.icon;
+                        const isActive = mainTab === tab.key;
+                        return (
+                            <React.Fragment key={tab.key}>
+                                {idx > 0 && (
+                                    <span
+                                        aria-hidden="true"
+                                        className="mx-1.5 h-5 w-px bg-slate-200 dark:bg-zinc-800 shrink-0"
+                                    />
+                                )}
+                                <button
+                                    type="button"
+                                    onClick={() => setMainTab(tab.key)}
+                                    className="relative pb-2.5 pt-1 cursor-pointer group focus:outline-none"
+                                >
+                                    <span
+                                        className={cn(
+                                            'inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition-all',
+                                            isActive
+                                                ? 'bg-gradient-to-r from-[#0B3A67] via-[#3A2246] to-[#7B1113] text-white shadow-sm'
+                                                : 'text-slate-600 dark:text-zinc-400 group-hover:text-slate-900 dark:group-hover:text-zinc-100 group-hover:bg-slate-100/80 dark:group-hover:bg-zinc-800/60'
+                                        )}
+                                    >
+                                        <Icon
+                                            className={cn(
+                                                'h-4 w-4 shrink-0',
+                                                isActive
+                                                    ? 'text-white'
+                                                    : 'text-slate-500 dark:text-zinc-400 group-hover:text-slate-800 dark:group-hover:text-zinc-200'
+                                            )}
+                                        />
+                                        <span>{tab.label}</span>
+                                        {'count' in tab && typeof tab.count === 'number' && (
+                                            <span
+                                                className={cn(
+                                                    'inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 rounded-full text-xs font-extrabold',
+                                                    isActive
+                                                        ? 'bg-white/20 text-white'
+                                                        : 'bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-200'
+                                                )}
+                                            >
+                                                {tab.count}
+                                            </span>
+                                        )}
+                                    </span>
+                                    {isActive && (
+                                        <span className="absolute bottom-0 left-0 right-0 h-[3px] rounded-full bg-[#8B1E3F]" />
+                                    )}
+                                </button>
+                            </React.Fragment>
+                        );
+                    })}
                 </div>
 
                 {mainTab === 'templates' && (

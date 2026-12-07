@@ -1784,7 +1784,7 @@ class TvDisplayController extends Controller
         $examCollegeProgramIds = $collegeId
             ? Program::where('college_id', $collegeId)->pluck('id')->all()
             : [];
-        $examRows = ExamSchedule::with(['faculty:id,first_name,last_name,program_id', 'program:id,code,name'])
+        $examRows = ExamSchedule::with(['faculty:id,first_name,last_name,program_id,profile_picture', 'program:id,code,name'])
             ->when(! empty($examCollegeProgramIds), function ($q) use ($examCollegeProgramIds) {
                 $q->where(function ($sq) use ($examCollegeProgramIds) {
                     $sq->whereIn('program_id', $examCollegeProgramIds)

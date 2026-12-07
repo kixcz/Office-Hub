@@ -3,6 +3,7 @@ import AppLayout from '@/layouts/app-layout';
 import { type BreadcrumbItem } from '@/types';
 import { Head, useForm, router } from '@inertiajs/react';
 import DeleteConfirmDialog from '@/components/delete-confirm-dialog';
+import { CourseExportModal } from '@/components/courses/course-export-modal';
 import {
     BookOpen,
     Search,
@@ -33,7 +34,8 @@ import {
     ChevronLeft,
     ChevronRight,
     Database,
-    Tag
+    Tag,
+    HelpCircle
 } from 'lucide-react';
 import { Link } from '@inertiajs/react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from '@/components/ui/dialog';
@@ -82,7 +84,10 @@ interface CourseOffering {
     };
     faculty?: {
         id: number;
-        full_name: string;
+        full_name?: string;
+        first_name?: string;
+        last_name?: string;
+        photo_url?: string | null;
     };
 }
 
@@ -162,6 +167,12 @@ interface Props {
     academicPeriods?: AcademicPeriodOption[];
     sections?: SectionOption[];
     programs?: ProgramOption[];
+    college?: {
+        id: number;
+        code: string;
+        name: string;
+        logo_url?: string | null;
+    } | null;
     stats: {
         total_courses: number;
         active_courses: number;
@@ -188,6 +199,7 @@ export default function CoursesCatalogIndex({
     academicPeriods = [],
     sections = [],
     programs = [],
+    college = null,
     stats,
     facilityTypes,
     categories,
@@ -277,6 +289,7 @@ export default function CoursesCatalogIndex({
 
     // Modals
     const [isAddCourseOpen, setIsAddCourseOpen] = useState(false);
+    const [isExportModalOpen, setIsExportModalOpen] = useState(false);
     const [editingCourse, setEditingCourse] = useState<Course | null>(null);
     const [deletingCourse, setDeletingCourse] = useState<Course | null>(null);
 
@@ -474,51 +487,75 @@ export default function CoursesCatalogIndex({
 
             <div className="flex flex-col gap-6 p-4 sm:p-6 lg:p-7 max-w-[1600px] mx-auto w-full transition-colors">
                 {/* 1. Header Hero Banner */}
-                <div className="rounded-2xl bg-gradient-to-r from-[#0B3A67] via-[#1D3557] to-[#7B1113] p-6 text-white relative overflow-hidden flex flex-col md:flex-row md:items-center justify-between gap-6 shadow-md">
-                    <div className="flex items-center gap-4 z-10">
-                        <div className="w-13 h-13 rounded-2xl bg-white/10 backdrop-blur-md border border-white/20 text-white flex items-center justify-center shrink-0 shadow-2xs p-3">
-                            <BookOpen className="w-7 h-7 text-white" />
+                <div className="rounded-2xl bg-gradient-to-r from-[#0B3A67] via-[#1B2B4B] to-[#7B1113] px-5 py-4 text-white relative flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-md">
+                    <div className="flex items-center gap-3.5 z-10">
+                        <div className="w-11 h-11 rounded-xl bg-white/10 backdrop-blur-md border border-white/15 text-white flex items-center justify-center shrink-0">
+                            <BookOpen className="w-5 h-5 text-white" />
                         </div>
                         <div>
-                            <div className="flex items-center gap-2">
-                                <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
+                            <div className="flex items-center gap-2 flex-wrap">
+                                <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white">
                                     Canonical Courses Catalog
                                 </h1>
-                                <span className="px-2.5 py-0.5 text-xs font-bold rounded-full bg-white/15 text-white border border-white/20">
+                                <div className="relative group inline-flex items-center">
+                                    <button
+                                        type="button"
+                                        aria-label="About Canonical Courses Catalog"
+                                        className="text-white/75 hover:text-white transition-colors focus:outline-none cursor-help"
+                                    >
+                                        <HelpCircle className="w-4 h-4" />
+                                    </button>
+                                    <div className="pointer-events-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 absolute bottom-full left-1/2 -translate-x-1/2 mb-2.5 w-72 rounded-xl bg-[#1E293B] border border-slate-700 px-3.5 py-2.5 text-[11px] leading-relaxed text-slate-200 shadow-xl z-50">
+                                        Reusable academic entities, credit units, lecture/laboratory contact rules, facility types, prerequisites, and source origins.
+                                        <span className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-[#1E293B]" />
+                                    </div>
+                                </div>
+                                <span className="px-2.5 py-0.5 text-[11px] font-semibold rounded-full bg-white/15 text-white/95 border border-white/15">
                                     Single Source of Truth
                                 </span>
                             </div>
-                            <p className="text-xs sm:text-sm font-medium text-white/80 mt-1 max-w-2xl">
-                                Reusable academic entities defining credit units, lecture/laboratory contact rules, required facility types, prerequisites, and tracked data source origins.
+                            <p className="text-xs font-medium text-white/75 mt-0.5">
+                                Manage canonical course records.
                             </p>
                         </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2.5 z-10">
+                    <div className="flex flex-wrap items-center gap-2 z-10">
                         <button
                             type="button"
                             onClick={handleAutoAlignInstructors}
                             disabled={isAutoAligning}
-                            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-white bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-300/40 rounded-xl shadow-xs transition-all cursor-pointer backdrop-blur-sm disabled:opacity-60"
+                            className="inline-flex items-center justify-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-white/10 hover:bg-white/20 border border-white/20 rounded-xl transition-all cursor-pointer backdrop-blur-sm disabled:opacity-60"
                             title="Automatically align courses to instructors from synced spreadsheet & schedule data"
                         >
-                            <RefreshCw className={cn('w-4 h-4 text-emerald-200', isAutoAligning && 'animate-spin')} />
+                            <RefreshCw className={cn('w-3.5 h-3.5 text-white/90', isAutoAligning && 'animate-spin')} />
                             <span>{isAutoAligning ? 'Aligning...' : 'Auto-Align Instructors'}</span>
                         </button>
 
                         <button
+                            type="button"
                             onClick={() => setIsSyncModalOpen(true)}
-                            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-white bg-white/10 hover:bg-white/20 border border-white/25 rounded-xl shadow-xs transition-all cursor-pointer backdrop-blur-sm"
+                            className="inline-flex items-center justify-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-white/10 hover:bg-white/20 border border-white/20 rounded-xl transition-all cursor-pointer backdrop-blur-sm"
                         >
-                            <FileSpreadsheet className="w-4 h-4 text-white" />
+                            <FileSpreadsheet className="w-3.5 h-3.5 text-white/90" />
                             <span>Import / Sync Spreadsheet</span>
                         </button>
 
                         <button
-                            onClick={() => setIsAddCourseOpen(true)}
-                            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-[#0B3A67] bg-white hover:bg-white/90 rounded-xl shadow-xs transition-all cursor-pointer"
+                            type="button"
+                            onClick={() => setIsExportModalOpen(true)}
+                            className="inline-flex items-center justify-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-white/10 hover:bg-white/20 border border-white/20 rounded-xl transition-all cursor-pointer backdrop-blur-sm"
                         >
-                            <Plus className="w-4 h-4 stroke-[2.5]" />
+                            <Download className="w-3.5 h-3.5 text-white/90" />
+                            <span>Export PDF / DOCX</span>
+                        </button>
+
+                        <button
+                            type="button"
+                            onClick={() => setIsAddCourseOpen(true)}
+                            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-[#0B3A67] bg-white hover:bg-white/95 rounded-xl shadow-xs transition-all cursor-pointer"
+                        >
+                            <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
                             <span>Add Canonical Course</span>
                         </button>
                     </div>
@@ -672,24 +709,60 @@ export default function CoursesCatalogIndex({
                 {/* 4. Canonical Catalog Table */}
                 <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-2xs overflow-hidden">
                     <div className="overflow-x-auto">
-                        <table className="w-full text-left text-xs">
+                        <table className="w-full text-left text-xs border-collapse">
                             <thead>
                                 <tr className="border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 text-[10px] uppercase font-bold tracking-wider text-slate-500 dark:text-slate-400">
-                                    <th className="py-3 px-4 font-bold">Course Code & Title</th>
-                                    <th className="py-3 px-3 font-bold text-center">Units</th>
-                                    <th className="py-3 px-3 font-bold text-center">Lec / Lab Hrs</th>
-                                    <th className="py-3 px-4 font-bold">Facility & Split Rule</th>
-                                    <th className="py-3 px-4 font-bold">Prerequisites</th>
-                                    <th className="py-3 px-3 font-bold">Category</th>
-                                    <th className="py-3 px-3 font-bold">Data Source</th>
-                                    <th className="py-3 px-3 font-bold">Status</th>
-                                    <th className="py-3 px-4 font-bold text-right pr-6">Action</th>
+                                    <th className="py-3.5 pl-4 pr-3">
+                                        <span className="inline-flex items-center gap-1.5">
+                                            <BookOpen className="w-3.5 h-3.5 text-slate-400" />
+                                            <span>Course</span>
+                                        </span>
+                                    </th>
+                                    <th className="py-3.5 px-2.5 text-center">Units</th>
+                                    <th className="py-3.5 px-2.5 text-center">
+                                        <span className="inline-flex items-center gap-1">
+                                            <Clock className="w-3.5 h-3.5 text-slate-400" />
+                                            <span>Hrs</span>
+                                        </span>
+                                    </th>
+                                    <th className="py-3.5 px-2.5 text-center">
+                                        <span className="inline-flex items-center gap-1">
+                                            <Monitor className="w-3.5 h-3.5 text-slate-400" />
+                                            <span>Class</span>
+                                        </span>
+                                    </th>
+                                    <th className="py-3.5 px-2.5 text-center">
+                                        <span className="inline-flex items-center gap-1">
+                                            <UserCheck className="w-3.5 h-3.5 text-slate-400" />
+                                            <span>Faculty</span>
+                                        </span>
+                                    </th>
+                                    <th className="py-3.5 px-2.5 text-center">
+                                        <span className="inline-flex items-center gap-1">
+                                            <Layers className="w-3.5 h-3.5 text-slate-400" />
+                                            <span>Pre-req</span>
+                                        </span>
+                                    </th>
+                                    <th className="py-3.5 px-2.5 text-center">
+                                        <span className="inline-flex items-center gap-1">
+                                            <Tag className="w-3.5 h-3.5 text-slate-400" />
+                                            <span>Type</span>
+                                        </span>
+                                    </th>
+                                    <th className="py-3.5 px-2.5 text-center">
+                                        <span className="inline-flex items-center gap-1">
+                                            <Database className="w-3.5 h-3.5 text-slate-400" />
+                                            <span>Source</span>
+                                        </span>
+                                    </th>
+                                    <th className="py-3.5 px-2.5 text-center">Status</th>
+                                    <th className="py-3.5 pl-2 pr-4 w-12 text-right"></th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                                 {filteredCourses.length === 0 ? (
                                     <tr>
-                                        <td colSpan={9} className="py-12 text-center text-slate-400 italic">
+                                        <td colSpan={10} className="py-12 text-center text-slate-400 italic">
                                             No canonical courses found matching criteria.
                                         </td>
                                     </tr>
@@ -697,6 +770,51 @@ export default function CoursesCatalogIndex({
                                     filteredCourses.map((course) => {
                                         const totalHrs = Number(course.lecture_hours) + Number(course.lab_hours);
                                         const isSelected = selectedCourse?.id === course.id;
+                                        const isLab =
+                                            Number(course.lab_hours) > 0 ||
+                                            /lab|computer/i.test(course.required_facility_type || '');
+
+                                        // Deduplicate assigned faculty for avatars
+                                        const assignedFacultyMap = new Map<
+                                            number,
+                                            { id: number; name: string; photo_url?: string | null }
+                                        >();
+                                        (course.course_offerings || []).forEach((o) => {
+                                            if (o.faculty && !assignedFacultyMap.has(o.faculty.id)) {
+                                                const name =
+                                                    o.faculty.full_name ||
+                                                    [o.faculty.first_name, o.faculty.last_name].filter(Boolean).join(' ') ||
+                                                    'Faculty';
+                                                assignedFacultyMap.set(o.faculty.id, {
+                                                    id: o.faculty.id,
+                                                    name,
+                                                    photo_url: o.faculty.photo_url,
+                                                });
+                                            }
+                                        });
+                                        const assignedFaculties = Array.from(assignedFacultyMap.values());
+
+                                        // Deduplicate sections for compact pills under course title
+                                        const sectionsList = Array.from(
+                                            new Set(
+                                                (course.course_offerings || [])
+                                                    .map((o) => (o.section_name || '').trim())
+                                                    .filter(Boolean)
+                                            )
+                                        );
+
+                                        // Short source label
+                                        const srcRaw = course.source || 'Manual Entry';
+                                        const isSheetSource = /sheet|google/i.test(srcRaw);
+                                        const shortSource = isSheetSource
+                                            ? srcRaw.replace(/Google Sheets\s*/i, 'Sheet ').replace(/\s*Class\)/i, ')').trim()
+                                            : 'Manual';
+
+                                        // Short category label
+                                        const shortCategory =
+                                            course.category === 'General Education'
+                                                ? 'GE'
+                                                : course.category || 'Major';
 
                                         return (
                                             <tr
@@ -706,155 +824,246 @@ export default function CoursesCatalogIndex({
                                                     isSelected && 'bg-[#0B3A67]/5 dark:bg-[#0B3A67]/15'
                                                 )}
                                             >
-                                                {/* Code & Title */}
-                                                <td className="py-3.5 px-4">
-                                                    <div className="flex flex-col">
-                                                        <span className="font-extrabold text-slate-900 dark:text-white text-xs">
-                                                            {course.code}
-                                                        </span>
-                                                        <span className="font-medium text-slate-600 dark:text-slate-300 line-clamp-1">
-                                                            {course.title}
-                                                        </span>
-                                                        {course.specialization_tag && (
-                                                            <span className="text-[10px] text-[#7B1113] dark:text-rose-400 font-semibold mt-0.5">
-                                                                Track: {course.specialization_tag}
-                                                            </span>
-                                                        )}
-                                                        {course.course_offerings && course.course_offerings.some((o) => o.faculty) && (
-                                                            <div className="mt-1.5 flex flex-wrap gap-1">
-                                                                {course.course_offerings
-                                                                    .filter((o) => o.faculty)
-                                                                    .slice(0, 3)
-                                                                    .map((o) => (
+                                                {/* Course Code, Title & Compact Section Pills */}
+                                                <td className="py-3.5 pl-4 pr-3 max-w-[260px]">
+                                                    <div className="flex items-start gap-2.5">
+                                                        <span className="mt-0.5 h-8 w-1 rounded-full bg-[#0B3A67] shrink-0" />
+                                                        <div className="min-w-0">
+                                                            <div className="font-extrabold text-slate-900 dark:text-white text-xs leading-tight">
+                                                                {course.code}
+                                                            </div>
+                                                            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                                                                {course.title}
+                                                            </div>
+                                                            {sectionsList.length > 0 && (
+                                                                <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                                                                    {sectionsList.slice(0, 2).map((sec) => (
                                                                         <span
-                                                                            key={o.id}
-                                                                            className="inline-flex items-center gap-1 rounded-full bg-[#0B3A67]/10 px-2 py-0.5 text-[10px] font-bold text-[#0B3A67] dark:bg-sky-950/60 dark:text-sky-300"
+                                                                            key={sec}
+                                                                            className="inline-flex items-center rounded-md bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:text-slate-300"
                                                                         >
-                                                                            <UserCheck className="h-2.5 w-2.5" />
-                                                                            {o.faculty?.full_name}
-                                                                            {o.section_name ? ` · ${o.section_name}` : ''}
+                                                                            {sec}
                                                                         </span>
                                                                     ))}
-                                                                {course.course_offerings.filter((o) => o.faculty).length > 3 && (
-                                                                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-500">
-                                                                        +{course.course_offerings.filter((o) => o.faculty).length - 3} more
-                                                                    </span>
-                                                                )}
-                                                            </div>
-                                                        )}
+                                                                    {sectionsList.length > 2 && (
+                                                                        <span
+                                                                            className="inline-flex items-center rounded-md bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-slate-500"
+                                                                            title={sectionsList.slice(2).join(', ')}
+                                                                        >
+                                                                            +{sectionsList.length - 2}
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                            )}
+                                                        </div>
                                                     </div>
                                                 </td>
 
                                                 {/* Units */}
-                                                <td className="py-3.5 px-3 text-center font-bold text-slate-900 dark:text-white">
-                                                    {course.units}
+                                                <td className="py-3.5 px-2.5 text-center font-extrabold text-slate-900 dark:text-white">
+                                                    {Number(course.units).toFixed(1)}
                                                 </td>
 
-                                                {/* Lec / Lab Contact */}
-                                                <td className="py-3.5 px-3 text-center">
-                                                    <div className="flex flex-col items-center">
-                                                        <span className="font-semibold text-slate-700 dark:text-slate-300">
-                                                            {course.lecture_hours}h / {course.lab_hours}h
-                                                        </span>
-                                                        <span className="text-[10px] text-slate-400 font-medium">
-                                                            {totalHrs}h contact
-                                                        </span>
+                                                {/* Hrs */}
+                                                <td className="py-3.5 px-2.5 text-center whitespace-nowrap">
+                                                    <div className="font-bold text-slate-800 dark:text-slate-200 text-[11px]">
+                                                        {Number(course.lecture_hours).toFixed(1)} / {Number(course.lab_hours).toFixed(1)}h
+                                                    </div>
+                                                    <div className="text-[10px] text-slate-400 font-medium">
+                                                        {totalHrs}h total
                                                     </div>
                                                 </td>
 
-                                                {/* Facility & Lab Split Rule */}
-                                                <td className="py-3.5 px-4">
-                                                    <div className="flex flex-col gap-1">
-                                                        <span className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                                                            <Monitor className="w-3.5 h-3.5 text-purple-500" />
-                                                            <span>{course.required_facility_type || 'Lecture Room'}</span>
-                                                        </span>
-                                                        {Number(course.lab_hours) > 0 && (
-                                                            <span className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center gap-1">
-                                                                <Split className="w-3 h-3 text-slate-400" />
-                                                                <span>{course.can_split_lab_hours ? 'Lab Splittable' : 'Continuous Block (Single day)'}</span>
-                                                            </span>
+                                                {/* Class (Std / Lab) */}
+                                                <td className="py-3.5 px-2.5 text-center">
+                                                    <span
+                                                        className={cn(
+                                                            'inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold',
+                                                            isLab
+                                                                ? 'bg-purple-50 text-purple-700 dark:bg-purple-950/40 dark:text-purple-300'
+                                                                : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
                                                         )}
-                                                    </div>
-                                                </td>
-
-                                                {/* Prerequisites */}
-                                                <td className="py-3.5 px-4">
-                                                    {course.prerequisites ? (
-                                                        <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300 border border-rose-200/60 dark:border-rose-900/40">
-                                                            {course.prerequisites}
-                                                        </span>
-                                                    ) : (
-                                                        <span className="text-slate-400 text-[11px]">None</span>
-                                                    )}
-                                                </td>
-
-                                                {/* Category */}
-                                                <td className="py-3.5 px-3">
-                                                    <span className={cn(
-                                                        'px-2 py-0.5 rounded-full text-[10px] font-bold border',
-                                                        course.category === 'Major'
-                                                            ? 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800'
-                                                            : course.category === 'General Education'
-                                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
-                                                            : 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800'
-                                                    )}>
-                                                        {course.category}
+                                                        title={course.required_facility_type || (isLab ? 'Laboratory' : 'Standard Classroom')}
+                                                    >
+                                                        {isLab ? (
+                                                            <Cpu className="w-3 h-3 text-purple-500" />
+                                                        ) : (
+                                                            <Monitor className="w-3 h-3 text-purple-500" />
+                                                        )}
+                                                        <span>{isLab ? 'Lab' : 'Std'}</span>
                                                     </span>
                                                 </td>
 
-                                                {/* Data Source Tracking */}
-                                                <td className="py-3.5 px-3">
-                                                    {getSourceBadge(course.source)}
+                                                {/* Faculty Avatars */}
+                                                <td className="py-3.5 px-2.5 text-center">
+                                                    {assignedFaculties.length === 0 ? (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleOpenAssignModal(course)}
+                                                            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-dashed border-slate-300 dark:border-slate-700 text-slate-400 hover:border-[#0B3A67] hover:text-[#0B3A67] transition-colors cursor-pointer"
+                                                            title="Assign faculty"
+                                                        >
+                                                            <Plus className="h-3.5 w-3.5" />
+                                                        </button>
+                                                    ) : (
+                                                        <div className="inline-flex items-center justify-center -space-x-2">
+                                                            {assignedFaculties.slice(0, 2).map((fac) => {
+                                                                const initials = fac.name
+                                                                    .split(/\s+/)
+                                                                    .filter(Boolean)
+                                                                    .slice(0, 2)
+                                                                    .map((p) => p[0]?.toUpperCase() || '')
+                                                                    .join('');
+                                                                return fac.photo_url ? (
+                                                                    <img
+                                                                        key={fac.id}
+                                                                        src={fac.photo_url}
+                                                                        alt={fac.name}
+                                                                        title={fac.name}
+                                                                        className="h-8 w-8 rounded-full object-cover ring-2 ring-white dark:ring-slate-900 bg-slate-100"
+                                                                    />
+                                                                ) : (
+                                                                    <span
+                                                                        key={fac.id}
+                                                                        title={fac.name}
+                                                                        className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#0B3A67] text-[10px] font-bold text-white ring-2 ring-white dark:ring-slate-900"
+                                                                    >
+                                                                        {initials || 'F'}
+                                                                    </span>
+                                                                );
+                                                            })}
+                                                            {assignedFaculties.length > 2 && (
+                                                                <span
+                                                                    title={assignedFaculties
+                                                                        .slice(2)
+                                                                        .map((f) => f.name)
+                                                                        .join(', ')}
+                                                                    className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-600 dark:text-slate-300 ring-2 ring-white dark:ring-slate-900"
+                                                                >
+                                                                    +{assignedFaculties.length - 2}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    )}
+                                                </td>
+
+                                                {/* Pre-req */}
+                                                <td className="py-3.5 px-2.5 text-center">
+                                                    {course.prerequisites ? (
+                                                        <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">
+                                                            {course.prerequisites}
+                                                        </span>
+                                                    ) : (
+                                                        <span className="text-slate-400">—</span>
+                                                    )}
+                                                </td>
+
+                                                {/* Type */}
+                                                <td className="py-3.5 px-2.5 text-center">
+                                                    <span
+                                                        className={cn(
+                                                            'inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold',
+                                                            course.category === 'Major'
+                                                                ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300'
+                                                                : course.category === 'General Education'
+                                                                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                                                                : 'bg-purple-50 text-purple-700 dark:bg-purple-950/40 dark:text-purple-300'
+                                                        )}
+                                                    >
+                                                        {shortCategory}
+                                                    </span>
+                                                </td>
+
+                                                {/* Source */}
+                                                <td className="py-3.5 px-2.5 text-center">
+                                                    <span
+                                                        className={cn(
+                                                            'inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-semibold whitespace-nowrap',
+                                                            isSheetSource
+                                                                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                                                                : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                                                        )}
+                                                        title={srcRaw}
+                                                    >
+                                                        {isSheetSource ? (
+                                                            <FileSpreadsheet className="w-3 h-3 text-emerald-600" />
+                                                        ) : (
+                                                            <Database className="w-3 h-3 text-slate-400" />
+                                                        )}
+                                                        <span>{shortSource}</span>
+                                                    </span>
                                                 </td>
 
                                                 {/* Status */}
-                                                <td className="py-3.5 px-3">
-                                                    <span className={cn(
-                                                        'px-2 py-0.5 rounded-full text-[10px] font-bold border',
-                                                        course.status === 'Active'
-                                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
-                                                            : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700'
-                                                    )}>
+                                                <td className="py-3.5 px-2.5 text-center">
+                                                    <span
+                                                        className={cn(
+                                                            'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold',
+                                                            course.status === 'Active'
+                                                                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                                                                : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                                                        )}
+                                                    >
+                                                        <span
+                                                            className={cn(
+                                                                'h-1.5 w-1.5 rounded-full',
+                                                                course.status === 'Active' ? 'bg-emerald-500' : 'bg-slate-400'
+                                                            )}
+                                                        />
                                                         {course.status}
                                                     </span>
                                                 </td>
 
-                                                {/* Actions */}
-                                                <td className="py-3.5 px-4 text-right pr-6">
-                                                    <div className="flex items-center justify-end gap-1.5">
-                                                        <button
-                                                            onClick={() => handleOpenAssignModal(course)}
-                                                            className="p-1.5 rounded-lg border border-[#0B3A67]/25 bg-[#0B3A67]/5 hover:bg-[#0B3A67] hover:text-white text-[#0B3A67] dark:text-sky-300 transition-colors cursor-pointer"
-                                                            title="Assign Instructor to Course"
+                                                {/* Vertical Ellipsis Actions */}
+                                                <td className="py-3.5 pl-2 pr-4 text-right">
+                                                    <DropdownMenu>
+                                                        <DropdownMenuTrigger asChild>
+                                                            <button
+                                                                type="button"
+                                                                aria-label="Course actions"
+                                                                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-transparent hover:border-slate-200 dark:hover:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
+                                                            >
+                                                                <MoreVertical className="w-4 h-4" />
+                                                            </button>
+                                                        </DropdownMenuTrigger>
+                                                        <DropdownMenuContent
+                                                            align="end"
+                                                            className="w-44 rounded-xl p-1.5 shadow-lg border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs"
                                                         >
-                                                            <UserCheck className="w-3.5 h-3.5" />
-                                                        </button>
-                                                        <button
-                                                            onClick={() => {
-                                                                setSelectedCourse(course);
-                                                                setActiveTab('academic');
-                                                            }}
-                                                            className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors"
-                                                            title="Inspect Course Specification"
-                                                        >
-                                                            <Eye className="w-3.5 h-3.5" />
-                                                        </button>
-                                                        <button
-                                                            onClick={() => handleOpenEdit(course)}
-                                                            className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors"
-                                                            title="Edit Course Properties"
-                                                        >
-                                                            <Edit className="w-3.5 h-3.5" />
-                                                        </button>
-                                                        <button
-                                                            onClick={() => setDeletingCourse(course)}
-                                                            className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40 text-slate-400 transition-colors"
-                                                            title="Delete from Catalog"
-                                                        >
-                                                            <Trash2 className="w-3.5 h-3.5" />
-                                                        </button>
-                                                    </div>
+                                                            <DropdownMenuItem
+                                                                onClick={() => handleOpenEdit(course)}
+                                                                className="flex items-center gap-2 py-2 px-2.5 rounded-lg cursor-pointer"
+                                                            >
+                                                                <Edit className="w-3.5 h-3.5 text-slate-500" />
+                                                                <span>Edit Course</span>
+                                                            </DropdownMenuItem>
+                                                            <DropdownMenuItem
+                                                                onClick={() => {
+                                                                    setSelectedCourse(course);
+                                                                    setActiveTab('academic');
+                                                                }}
+                                                                className="flex items-center gap-2 py-2 px-2.5 rounded-lg cursor-pointer"
+                                                            >
+                                                                <Eye className="w-3.5 h-3.5 text-slate-500" />
+                                                                <span>View Details</span>
+                                                            </DropdownMenuItem>
+                                                            <DropdownMenuItem
+                                                                onClick={() => handleOpenAssignModal(course)}
+                                                                className="flex items-center gap-2 py-2 px-2.5 rounded-lg cursor-pointer"
+                                                            >
+                                                                <UserCheck className="w-3.5 h-3.5 text-slate-500" />
+                                                                <span>Manage Faculty</span>
+                                                            </DropdownMenuItem>
+                                                            <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                                                            <DropdownMenuItem
+                                                                onClick={() => setDeletingCourse(course)}
+                                                                className="flex items-center gap-2 py-2 px-2.5 rounded-lg cursor-pointer text-red-600 focus:text-red-700 focus:bg-red-50 dark:focus:bg-red-950/40"
+                                                            >
+                                                                <Trash2 className="w-3.5 h-3.5 text-red-500" />
+                                                                <span>Delete</span>
+                                                            </DropdownMenuItem>
+                                                        </DropdownMenuContent>
+                                                    </DropdownMenu>
                                                 </td>
                                             </tr>
                                         );
@@ -1701,6 +1910,15 @@ export default function CoursesCatalogIndex({
                     description={`Are you sure you want to permanently delete "${deletingCourse?.code} - ${deletingCourse?.title}" from the canonical course catalog?`}
                 />
             </div>
+            <CourseExportModal
+                open={isExportModalOpen}
+                onOpenChange={setIsExportModalOpen}
+                courses={filteredCourses}
+                programs={programs}
+                initialProgramId={selectedProgram}
+                collegeName={college?.name}
+                collegeLogoUrl={college?.logo_url || undefined}
+            />
         </AppLayout>
     );
 }

@@ -451,6 +451,7 @@ Route::middleware(['auth'])->group(function () {
     Route::delete('/curricula/{curriculum}/courses/{course}', [ProgramController::class, 'removeCourseFromCurriculum'])->name('curricula.courses.remove');
 
     // Academic Structure: Canonical Courses Catalog
+    Route::get('/courses/export-docx', [CourseController::class, 'exportDocx'])->name('courses.export-docx');
     Route::post('/courses/sync-sheets', [CourseController::class, 'syncSheets'])->name('courses.sync-sheets');
     Route::post('/courses/import', [CourseController::class, 'importCatalog'])->name('courses.import');
     Route::post('/courses/auto-align-instructors', [CourseController::class, 'autoAlignInstructors'])->name('courses.auto-align-instructors');

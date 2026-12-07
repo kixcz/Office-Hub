@@ -533,14 +533,33 @@ export default function RequirementFolderShow({
         }
     };
 
-    const handleBulkAction = (action: 'verify' | 'mark_not_required' | 'send_reminder') => {
+    const [bulkVerifyModalOpen, setBulkVerifyModalOpen] = useState(false);
+    const [bulkVerifySubmittedAt, setBulkVerifySubmittedAt] = useState('');
+    const [bulkVerifyDeliveryMode, setBulkVerifyDeliveryMode] = useState<'Electronic' | 'Physical' | 'Both'>('Electronic');
+    const [bulkVerifyRemarks, setBulkVerifyRemarks] = useState('Approved and verified.');
+    const [isBulkVerifying, setIsBulkVerifying] = useState(false);
+
+    const handleBulkAction = (action: 'verify' | 'return_for_revision' | 'mark_not_required' | 'send_reminder' | 'remove') => {
         if (selectedIds.length === 0) {
             alert('Please select at least one faculty row first.');
             return;
         }
+        if (action === 'verify') {
+            const now = new Date();
+            const pad = (n: number) => String(n).padStart(2, '0');
+            setBulkVerifySubmittedAt(
+                `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`
+            );
+            setBulkVerifyDeliveryMode('Electronic');
+            setBulkVerifyRemarks('Approved and verified.');
+            setBulkVerifyModalOpen(true);
+            return;
+        }
         const label =
-            action === 'verify'
-                ? 'Verify & Approve'
+            action === 'remove'
+                ? 'Permanently remove'
+                : action === 'return_for_revision'
+                ? 'Return for Revision'
                 : action === 'mark_not_required'
                 ? 'Mark Not Required'
                 : 'Send Reminder to';
@@ -553,6 +572,31 @@ export default function RequirementFolderShow({
             {
                 preserveScroll: true,
                 onSuccess: () => setSelectedIds([]),
+            }
+        );
+    };
+
+    const submitBulkVerifyApproval = (e: React.FormEvent) => {
+        e.preventDefault();
+        if (selectedIds.length === 0 || isBulkVerifying) return;
+
+        setIsBulkVerifying(true);
+        router.post(
+            `/compliance/requirements/${requirement.id}/bulk-action`,
+            {
+                action: 'verify',
+                submission_ids: selectedIds,
+                submitted_at: bulkVerifySubmittedAt || undefined,
+                delivery_mode: bulkVerifyDeliveryMode,
+                remarks: bulkVerifyRemarks.trim() || 'Approved and verified.',
+            },
+            {
+                preserveScroll: true,
+                onFinish: () => setIsBulkVerifying(false),
+                onSuccess: () => {
+                    setBulkVerifyModalOpen(false);
+                    setSelectedIds([]);
+                },
             }
         );
     };
@@ -1063,60 +1107,43 @@ export default function RequirementFolderShow({
                     </div>
                 </div>
 
-                {/* Sub-tab Navigation (Navy-to-Maroon Active Pill) */}
-                <div className="flex flex-wrap items-center gap-2 border-b border-slate-200/80 dark:border-zinc-800 pb-3">
-                    <button
-                        type="button"
-                        onClick={() => setSubTab('submissions')}
-                        className={cn(
-                            'inline-flex items-center gap-2 px-4 py-2 text-xs md:text-sm font-bold rounded-xl transition-all',
-                            subTab === 'submissions'
-                                ? 'bg-gradient-to-r from-[#0B3A67] to-[#7B1113] text-white shadow-sm'
-                                : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-white dark:hover:bg-zinc-900'
-                        )}
-                    >
-                        <Users className="w-4 h-4" />
-                        Faculty Submissions
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => setSubTab('reports')}
-                        className={cn(
-                            'inline-flex items-center gap-2 px-4 py-2 text-xs md:text-sm font-bold rounded-xl transition-all',
-                            subTab === 'reports'
-                                ? 'bg-gradient-to-r from-[#0B3A67] to-[#7B1113] text-white shadow-sm'
-                                : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-white dark:hover:bg-zinc-900'
-                        )}
-                    >
-                        <BarChart3 className="w-4 h-4" />
-                        Reports &amp; Analytics
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => setSubTab('settings')}
-                        className={cn(
-                            'inline-flex items-center gap-2 px-4 py-2 text-xs md:text-sm font-bold rounded-xl transition-all',
-                            subTab === 'settings'
-                                ? 'bg-gradient-to-r from-[#0B3A67] to-[#7B1113] text-white shadow-sm'
-                                : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-white dark:hover:bg-zinc-900'
-                        )}
-                    >
-                        <SettingsIcon className="w-4 h-4" />
-                        Settings
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => setSubTab('activity')}
-                        className={cn(
-                            'inline-flex items-center gap-2 px-4 py-2 text-xs md:text-sm font-bold rounded-xl transition-all',
-                            subTab === 'activity'
-                                ? 'bg-gradient-to-r from-[#0B3A67] to-[#7B1113] text-white shadow-sm'
-                                : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-white dark:hover:bg-zinc-900'
-                        )}
-                    >
-                        <History className="w-4 h-4" />
-                        Activity Log
-                    </button>
+                {/* Sub-tab Navigation (Pill Cards with Active Navy-to-Maroon Indicator) */}
+                <div className="flex flex-wrap items-center gap-2.5 border-b border-slate-200/80 dark:border-zinc-800 pb-3.5">
+                    {(
+                        [
+                            { key: 'submissions', label: 'Faculty Submissions', icon: Users },
+                            { key: 'reports', label: 'Reports & Analytics', icon: BarChart3 },
+                            { key: 'settings', label: 'Settings', icon: SettingsIcon },
+                            { key: 'activity', label: 'Activity Log', icon: History },
+                        ] as const
+                    ).map((tab) => {
+                        const Icon = tab.icon;
+                        const isActive = subTab === tab.key;
+                        return (
+                            <button
+                                key={tab.key}
+                                type="button"
+                                onClick={() => setSubTab(tab.key)}
+                                className={cn(
+                                    'relative inline-flex items-center gap-2.5 px-5 py-2.5 text-xs md:text-sm font-bold rounded-2xl transition-all cursor-pointer',
+                                    isActive
+                                        ? 'bg-gradient-to-r from-[#0B3A67] via-[#3A2246] to-[#7B1113] text-white shadow-md'
+                                        : 'bg-white dark:bg-zinc-900 border border-slate-200/90 dark:border-zinc-800 text-slate-800 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-800/70 shadow-2xs'
+                                )}
+                            >
+                                <Icon
+                                    className={cn(
+                                        'w-4 h-4 shrink-0',
+                                        isActive ? 'text-white' : 'text-slate-500 dark:text-zinc-400'
+                                    )}
+                                />
+                                <span>{tab.label}</span>
+                                {isActive && (
+                                    <span className="absolute bottom-1 left-1/2 -translate-x-1/2 h-[3px] w-12 rounded-full bg-white/95" />
+                                )}
+                            </button>
+                        );
+                    })}
                 </div>
 
                 {/* ========================================================================= */}
@@ -1264,7 +1291,14 @@ export default function RequirementFolderShow({
                                                 className="flex items-center gap-2 py-1.5 px-2.5 rounded-lg font-semibold cursor-pointer text-emerald-700"
                                             >
                                                 <CheckCircle2 className="w-3.5 h-3.5" />
-                                                Verify Selected
+                                                Verify &amp; Approve Selected
+                                            </DropdownMenuItem>
+                                            <DropdownMenuItem
+                                                onClick={() => handleBulkAction('return_for_revision')}
+                                                className="flex items-center gap-2 py-1.5 px-2.5 rounded-lg font-semibold cursor-pointer text-amber-700"
+                                            >
+                                                <RotateCcw className="w-3.5 h-3.5" />
+                                                Return for Revision
                                             </DropdownMenuItem>
                                             <DropdownMenuItem
                                                 onClick={() => handleBulkAction('send_reminder')}
@@ -1280,6 +1314,13 @@ export default function RequirementFolderShow({
                                             >
                                                 <Ban className="w-3.5 h-3.5 text-slate-400" />
                                                 Mark Not Required
+                                            </DropdownMenuItem>
+                                            <DropdownMenuItem
+                                                onClick={() => handleBulkAction('remove')}
+                                                className="flex items-center gap-2 py-1.5 px-2.5 rounded-lg font-semibold cursor-pointer text-red-700"
+                                            >
+                                                <Trash2 className="w-3.5 h-3.5 text-red-500" />
+                                                Remove Selected
                                             </DropdownMenuItem>
                                         </DropdownMenuContent>
                                     </DropdownMenu>
@@ -1302,6 +1343,55 @@ export default function RequirementFolderShow({
                                     </Button>
                                 </div>
                             </div>
+
+                            {/* Inline Bulk Selection Bar */}
+                            {selectedIds.length > 0 && (
+                                <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 bg-sky-50/90 dark:bg-sky-950/30 border-b border-sky-200/80 dark:border-sky-800/60">
+                                    <div className="flex items-center gap-2 text-xs font-bold text-[#0B3A67] dark:text-sky-300">
+                                        <span>{selectedIds.length} submission{selectedIds.length === 1 ? '' : 's'} selected</span>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            onClick={() => handleBulkAction('verify')}
+                                            className="h-8 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg px-3"
+                                        >
+                                            <CheckCircle2 className="w-3.5 h-3.5 mr-1.5" />
+                                            Verify &amp; Approve ({selectedIds.length})
+                                        </Button>
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            onClick={() => handleBulkAction('return_for_revision')}
+                                            className="h-8 border-amber-400 bg-white hover:bg-amber-50 text-amber-800 text-xs font-bold rounded-lg px-3"
+                                        >
+                                            <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
+                                            Return for Revision ({selectedIds.length})
+                                        </Button>
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            onClick={() => handleBulkAction('remove')}
+                                            className="h-8 border-red-400 bg-white hover:bg-red-50 text-red-700 text-xs font-bold rounded-lg px-3"
+                                        >
+                                            <Trash2 className="w-3.5 h-3.5 mr-1.5" />
+                                            Remove ({selectedIds.length})
+                                        </Button>
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="ghost"
+                                            onClick={() => setSelectedIds([])}
+                                            className="h-8 text-xs font-semibold text-slate-600 hover:text-slate-900"
+                                        >
+                                            Clear
+                                        </Button>
+                                    </div>
+                                </div>
+                            )}
 
                             {/* Table with Faculty Photos & Crisp Pill Badges */}
                             <div className="overflow-x-auto">
@@ -1670,85 +1760,117 @@ export default function RequirementFolderShow({
                                                                 </DropdownMenuTrigger>
                                                                 <DropdownMenuContent
                                                                     align="end"
-                                                                    className="w-52 bg-white dark:bg-zinc-900 rounded-2xl p-1.5 shadow-xl border border-zinc-200/80 dark:border-zinc-800 text-xs"
+                                                                    className="w-64 bg-white dark:bg-zinc-900 rounded-2xl p-3 shadow-xl border border-slate-200/90 dark:border-zinc-800 text-xs font-normal"
                                                                 >
-                                                                    <DropdownMenuItem
-                                                                        onClick={() => handleVerify(sub)}
-                                                                        className="flex items-center gap-2 py-2 px-2.5 font-bold cursor-pointer rounded-xl text-emerald-600 hover:bg-emerald-50"
-                                                                    >
-                                                                        <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                                                                        Verify & Approve
-                                                                    </DropdownMenuItem>
-
-                                                                    <DropdownMenuItem
-                                                                        onClick={() => openReturnModal(sub)}
-                                                                        className="flex items-center gap-2 py-2 px-2.5 font-bold cursor-pointer rounded-xl text-amber-700 hover:bg-amber-50"
-                                                                    >
-                                                                        <RotateCcw className="w-4 h-4 text-amber-600" />
-                                                                        Return for Revision
-                                                                    </DropdownMenuItem>
-
-                                                                    <DropdownMenuItem
-                                                                        onClick={() => openRemarkModal(sub)}
-                                                                        className="flex items-center gap-2 py-2 px-2.5 font-bold cursor-pointer rounded-xl text-zinc-700"
-                                                                    >
-                                                                        <MessageSquare className="w-4 h-4 text-zinc-500" />
-                                                                        Add Review Remarks
-                                                                    </DropdownMenuItem>
-
-                                                                    <DropdownMenuItem
-                                                                        onClick={() => alert(`Downloading evidence files for ${sub.faculty_name}...`)}
-                                                                        className="flex items-center gap-2 py-2 px-2.5 font-bold cursor-pointer rounded-xl text-zinc-700"
-                                                                    >
-                                                                        <Download className="w-4 h-4 text-zinc-500" />
-                                                                        Download Files
-                                                                    </DropdownMenuItem>
-
-                                                                    <DropdownMenuItem
-                                                                        onClick={() => openIndividualExtendModal(sub)}
-                                                                        className="flex items-center gap-2 py-2 px-2.5 font-bold cursor-pointer rounded-xl text-zinc-700"
-                                                                    >
-                                                                        <Calendar className="w-4 h-4 text-zinc-500" />
-                                                                        Extend Deadline
-                                                                    </DropdownMenuItem>
-
-                                                                    <DropdownMenuItem
-                                                                        onClick={() => handleSendIndividualReminder(sub)}
-                                                                        className="flex items-center gap-2 py-2 px-2.5 font-bold cursor-pointer rounded-xl text-zinc-700"
-                                                                    >
-                                                                        <Send className="w-4 h-4 text-zinc-500" />
-                                                                        Send Reminder
-                                                                    </DropdownMenuItem>
-
-                                                                    <DropdownMenuItem
-                                                                        onClick={() => handleMarkNotRequired(sub)}
-                                                                        className="flex items-center gap-2 py-2 px-2.5 font-bold cursor-pointer rounded-xl text-zinc-600 hover:bg-zinc-50"
-                                                                    >
-                                                                        <Ban className="w-4 h-4 text-zinc-500" />
-                                                                        Mark as Not Required
-                                                                    </DropdownMenuItem>
-
-                                                                    {(sub.submitted_at !== '—' || sub.files_count > 0 || sub.submission_state === 'submitted' || sub.status === 'submitted') && (
+                                                                    {/* Section 1: REVIEW ACTIONS */}
+                                                                    <div className="px-1.5 pb-1.5 text-[10px] uppercase tracking-wider text-slate-500 dark:text-zinc-400 font-normal">
+                                                                        Review Actions
+                                                                    </div>
+                                                                    <div className="space-y-1.5">
                                                                         <DropdownMenuItem
-                                                                            onClick={() => handleRemoveSubmission(sub)}
-                                                                            className="flex items-center gap-2 py-2 px-2.5 font-bold cursor-pointer rounded-xl text-rose-600 hover:bg-rose-50"
+                                                                            onClick={() => handleVerify(sub)}
+                                                                            className="flex items-center gap-2.5 py-2 px-3 font-normal cursor-pointer rounded-xl bg-emerald-50/90 hover:bg-emerald-100/80 dark:bg-emerald-950/40 dark:hover:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 focus:bg-emerald-100/80 focus:text-emerald-800"
                                                                         >
-                                                                            <Trash2 className="w-4 h-4 text-rose-500" />
-                                                                            Remove Submission
+                                                                            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                                                            <span>Verify &amp; Approve</span>
                                                                         </DropdownMenuItem>
-                                                                    )}
 
-                                                                    <DropdownMenuSeparator className="my-1 bg-zinc-100 dark:bg-zinc-800" />
+                                                                        <DropdownMenuItem
+                                                                            onClick={() => openReturnModal(sub)}
+                                                                            className="flex items-center gap-2.5 py-2 px-3 font-normal cursor-pointer rounded-xl bg-amber-50/90 hover:bg-amber-100/80 dark:bg-amber-950/40 dark:hover:bg-amber-950/70 text-amber-800 dark:text-amber-300 focus:bg-amber-100/80 focus:text-amber-900"
+                                                                        >
+                                                                            <RotateCcw className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                                                                            <span>Return for Revision</span>
+                                                                        </DropdownMenuItem>
+                                                                    </div>
 
+                                                                    <DropdownMenuSeparator className="my-2.5 bg-slate-100 dark:bg-zinc-800" />
+
+                                                                    {/* Section 2: MANAGE REQUIREMENT */}
+                                                                    <div className="px-1.5 pb-1.5 text-[10px] uppercase tracking-wider text-slate-500 dark:text-zinc-400 font-normal">
+                                                                        Manage Requirement
+                                                                    </div>
+                                                                    <div className="space-y-1">
+                                                                        <DropdownMenuItem
+                                                                            onClick={() => openRemarkModal(sub)}
+                                                                            className="flex items-center gap-2.5 py-1.5 px-1.5 font-normal cursor-pointer rounded-xl text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-800/70"
+                                                                        >
+                                                                            <span className="h-7 w-7 rounded-lg bg-slate-100 dark:bg-zinc-800 flex items-center justify-center text-slate-500 dark:text-zinc-400 shrink-0">
+                                                                                <MessageSquare className="w-3.5 h-3.5" />
+                                                                            </span>
+                                                                            <span>Add Review Remarks</span>
+                                                                        </DropdownMenuItem>
+
+                                                                        <DropdownMenuItem
+                                                                            onClick={() => alert(`Downloading evidence files for ${sub.faculty_name}...`)}
+                                                                            className="flex items-center gap-2.5 py-1.5 px-1.5 font-normal cursor-pointer rounded-xl text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-800/70"
+                                                                        >
+                                                                            <span className="h-7 w-7 rounded-lg bg-slate-100 dark:bg-zinc-800 flex items-center justify-center text-slate-500 dark:text-zinc-400 shrink-0">
+                                                                                <Download className="w-3.5 h-3.5" />
+                                                                            </span>
+                                                                            <span>Download Files</span>
+                                                                        </DropdownMenuItem>
+
+                                                                        <DropdownMenuItem
+                                                                            onClick={() => openIndividualExtendModal(sub)}
+                                                                            className="flex items-center gap-2.5 py-1.5 px-1.5 font-normal cursor-pointer rounded-xl text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-800/70"
+                                                                        >
+                                                                            <span className="h-7 w-7 rounded-lg bg-slate-100 dark:bg-zinc-800 flex items-center justify-center text-slate-500 dark:text-zinc-400 shrink-0">
+                                                                                <Calendar className="w-3.5 h-3.5" />
+                                                                            </span>
+                                                                            <span>Extend Deadline</span>
+                                                                        </DropdownMenuItem>
+
+                                                                        <DropdownMenuItem
+                                                                            onClick={() => handleSendIndividualReminder(sub)}
+                                                                            className="flex items-center gap-2.5 py-1.5 px-1.5 font-normal cursor-pointer rounded-xl text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-800/70"
+                                                                        >
+                                                                            <span className="h-7 w-7 rounded-lg bg-slate-100 dark:bg-zinc-800 flex items-center justify-center text-slate-500 dark:text-zinc-400 shrink-0">
+                                                                                <Send className="w-3.5 h-3.5" />
+                                                                            </span>
+                                                                            <span>Send Reminder</span>
+                                                                        </DropdownMenuItem>
+
+                                                                        <DropdownMenuItem
+                                                                            onClick={() => handleMarkNotRequired(sub)}
+                                                                            className="flex items-center gap-2.5 py-1.5 px-1.5 font-normal cursor-pointer rounded-xl text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-800/70"
+                                                                        >
+                                                                            <span className="h-7 w-7 rounded-lg bg-slate-100 dark:bg-zinc-800 flex items-center justify-center text-slate-500 dark:text-zinc-400 shrink-0">
+                                                                                <Ban className="w-3.5 h-3.5" />
+                                                                            </span>
+                                                                            <span>Mark as Not Required</span>
+                                                                        </DropdownMenuItem>
+
+                                                                        {(sub.submitted_at !== '—' || sub.files_count > 0 || sub.submission_state === 'submitted' || sub.status === 'submitted') && (
+                                                                            <DropdownMenuItem
+                                                                                onClick={() => handleRemoveSubmission(sub)}
+                                                                                className="flex items-center gap-2.5 py-1.5 px-1.5 font-normal cursor-pointer rounded-xl text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                                                                            >
+                                                                                <span className="h-7 w-7 rounded-lg bg-rose-50 dark:bg-rose-950/50 flex items-center justify-center text-rose-500 shrink-0">
+                                                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                                                </span>
+                                                                                <span>Remove Submission</span>
+                                                                            </DropdownMenuItem>
+                                                                        )}
+                                                                    </div>
+
+                                                                    <DropdownMenuSeparator className="my-2.5 bg-slate-100 dark:bg-zinc-800" />
+
+                                                                    {/* Section 3: ACTIVITY */}
+                                                                    <div className="px-1.5 pb-1.5 text-[10px] uppercase tracking-wider text-slate-500 dark:text-zinc-400 font-normal">
+                                                                        Activity
+                                                                    </div>
                                                                     <DropdownMenuItem
                                                                         onClick={() => {
                                                                             setActiveSubmission(sub);
                                                                             setDrawerTab('audit');
                                                                         }}
-                                                                        className="flex items-center gap-2 py-2 px-2.5 font-bold cursor-pointer rounded-xl text-blue-600 hover:bg-blue-50"
+                                                                        className="flex items-center gap-2.5 py-2 px-2 font-normal cursor-pointer rounded-xl bg-blue-50/80 hover:bg-blue-100/70 dark:bg-blue-950/40 dark:hover:bg-blue-950/70 text-blue-600 dark:text-blue-400 focus:bg-blue-100/70 focus:text-blue-700"
                                                                     >
-                                                                        <History className="w-4 h-4 text-blue-600" />
-                                                                        View Audit Trail
+                                                                        <span className="h-7 w-7 rounded-lg bg-white/80 dark:bg-blue-950/60 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
+                                                                            <History className="w-3.5 h-3.5" />
+                                                                        </span>
+                                                                        <span>View Audit Trail</span>
                                                                     </DropdownMenuItem>
                                                                 </DropdownMenuContent>
                                                             </DropdownMenu>
@@ -3254,6 +3376,73 @@ export default function RequirementFolderShow({
                     onConfirm={confirmDeleteRequirement}
                     isDeleting={isDeleting}
                 />
+
+                {/* Bulk Verify & Approve Modal */}
+                <Dialog open={bulkVerifyModalOpen} onOpenChange={setBulkVerifyModalOpen}>
+                    <DialogContent className="sm:max-w-md font-['Poppins']">
+                        <DialogHeader>
+                            <DialogTitle className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400">
+                                <CheckCircle2 className="h-5 w-5" />
+                                Verify &amp; Approve ({selectedIds.length}) Submissions
+                            </DialogTitle>
+                            <DialogDescription className="text-xs">
+                                Set the date &amp; time of submission, delivery mode, and approval remarks to apply to all{' '}
+                                <strong>{selectedIds.length}</strong> selected submission{selectedIds.length === 1 ? '' : 's'}.
+                            </DialogDescription>
+                        </DialogHeader>
+                        <form onSubmit={submitBulkVerifyApproval} className="space-y-4 pt-2">
+                            <div className="space-y-1.5">
+                                <Label className="text-xs font-semibold">Date &amp; Time of Submission</Label>
+                                <Input
+                                    type="datetime-local"
+                                    value={bulkVerifySubmittedAt}
+                                    onChange={(e) => setBulkVerifySubmittedAt(e.target.value)}
+                                    className="text-xs"
+                                    required
+                                />
+                            </div>
+                            <div className="space-y-1.5">
+                                <Label className="text-xs font-semibold">Delivery Mode</Label>
+                                <select
+                                    value={bulkVerifyDeliveryMode}
+                                    onChange={(e) => setBulkVerifyDeliveryMode(e.target.value as 'Electronic' | 'Physical' | 'Both')}
+                                    className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs"
+                                >
+                                    <option value="Electronic">Electronic</option>
+                                    <option value="Physical">Physical</option>
+                                    <option value="Both">Both (Electronic &amp; Physical)</option>
+                                </select>
+                            </div>
+                            <div className="space-y-1.5">
+                                <Label className="text-xs font-semibold">Approval Comment / Remarks</Label>
+                                <textarea
+                                    value={bulkVerifyRemarks}
+                                    onChange={(e) => setBulkVerifyRemarks(e.target.value)}
+                                    placeholder="Approved and verified."
+                                    rows={3}
+                                    className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-ring"
+                                />
+                            </div>
+                            <DialogFooter className="pt-2">
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    disabled={isBulkVerifying}
+                                    onClick={() => setBulkVerifyModalOpen(false)}
+                                >
+                                    Cancel
+                                </Button>
+                                <Button
+                                    type="submit"
+                                    disabled={isBulkVerifying}
+                                    className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                                >
+                                    {isBulkVerifying ? 'Approving...' : `Confirm & Approve (${selectedIds.length})`}
+                                </Button>
+                            </DialogFooter>
+                        </form>
+                    </DialogContent>
+                </Dialog>
 
                 {/* Formal Printable PDF / DOCX Export Modal */}
                 <RequirementExportModal

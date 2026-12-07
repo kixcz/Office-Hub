@@ -27,6 +27,9 @@ import {
     Users,
     ChevronRight,
     ChevronDown,
+    ChevronUp,
+    Folder,
+    HelpCircle,
     X,
     Filter,
     Layers,
@@ -224,6 +227,13 @@ export default function SectionsIndex({
     const [isSyncing, setIsSyncing] = useState(false);
 
     // Collapsed state tracking for programs & year levels
+    const [activeProgramId, setActiveProgramId] = useState<number | null>(programs[0]?.id ?? null);
+    const [expandedYears, setExpandedYears] = useState<Record<number, boolean>>({ 1: true });
+
+    const toggleYearExpand = (yr: number) => {
+        setExpandedYears((prev) => ({ ...prev, [yr]: !prev[yr] }));
+    };
+
     const [collapsedPrograms, setCollapsedPrograms] = useState<Record<number, boolean>>({});
     const [collapsedYears, setCollapsedYears] = useState<Record<string, boolean>>({});
 
@@ -631,532 +641,349 @@ export default function SectionsIndex({
         <AppLayout breadcrumbs={breadcrumbs}>
             <Head title="Sections · Student Cohorts" />
 
-            <div className="flex flex-col gap-5 p-4 sm:p-6 lg:p-7 max-w-[1600px] mx-auto w-full transition-colors">
-                {/* 1. LAYER ONE: Clean Page Header */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 sm:p-6 rounded-2xl bg-gradient-to-r from-[#0B3A67] via-[#1D3557] to-[#7B1113] text-white shadow-md relative overflow-hidden">
-                    <div className="relative z-10">
-                        <div className="flex flex-wrap items-center gap-2.5">
-                            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
+            <div className="flex flex-col gap-5 p-4 sm:p-6 max-w-[1600px] mx-auto w-full transition-colors">
+                {/* 1. Navy-to-Maroon Gradient Header Banner */}
+                <div className="rounded-2xl bg-gradient-to-r from-[#0B3A67] via-[#2A284C] to-[#7B1113] px-5 py-4 text-white shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="flex items-center gap-3.5">
+                        <div className="h-11 w-11 rounded-xl bg-white/10 backdrop-blur-md border border-white/15 text-white flex items-center justify-center shrink-0">
+                            <Layers className="w-5 h-5 text-white" />
+                        </div>
+                        <div>
+                            <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white">
                                 Sections
                             </h1>
-                            {currentPeriod && (
-                                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-white/15 text-white border border-white/20">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                                    <span>{currentPeriod.name}</span>
-                                    <span className="text-white/60">·</span>
-                                    <span className="text-[11px] font-bold">Active Scope</span>
-                                </span>
-                            )}
-                        </div>
-                        <p className="text-xs sm:text-sm font-medium text-white/80 mt-1">
-                            Manage student cohorts by program and year level for the current academic period.
-                        </p>
-                    </div>
-
-                    <div className="relative z-10 flex items-center gap-2.5">
-                        {/* More Actions Dropdown */}
-                        <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                                <button className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 text-xs font-bold text-white bg-white/10 hover:bg-white/20 border border-white/25 rounded-xl shadow-2xs transition-all cursor-pointer backdrop-blur-sm">
-                                    <span>More Actions</span>
-                                    <ChevronDown className="w-3.5 h-3.5 text-white/70" />
-                                </button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end" className="w-52 text-xs">
-                                <DropdownMenuItem onClick={() => setIsBulkOpen(true)} className="cursor-pointer">
-                                    <Sparkles className="w-4 h-4 mr-2 text-[#0B3A67]" />
-                                    <span>Bulk Create Sections</span>
-                                </DropdownMenuItem>
-                                <DropdownMenuItem onClick={() => setIsCopyPreviousOpen(true)} className="cursor-pointer">
-                                    <Copy className="w-4 h-4 mr-2 text-slate-500" />
-                                    <span>Copy Previous Semester</span>
-                                </DropdownMenuItem>
-                            </DropdownMenuContent>
-                        </DropdownMenu>
-
-                        {/* Import / Sync Spreadsheet Button */}
-                        <button
-                            onClick={() => setIsSyncModalOpen(true)}
-                            className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 text-xs font-bold text-white bg-white/10 hover:bg-white/20 border border-white/25 rounded-xl shadow-xs transition-all cursor-pointer backdrop-blur-sm"
-                        >
-                            <FileSpreadsheet className="w-4 h-4 text-white" />
-                            <span>Sync Spreadsheet</span>
-                        </button>
-
-                        {/* Primary Action Button */}
-                        <button
-                            onClick={() => {
-                                handleProgramOrYearChange(Number(createForm.data.program_id) || programs[0]?.id, 1);
-                                setIsCreateOpen(true);
-                            }}
-                            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-[#0B3A67] bg-white hover:bg-white/90 rounded-xl shadow-xs transition-all cursor-pointer"
-                        >
-                            <Plus className="w-4 h-4 stroke-[2.5]" />
-                            <span>+ Create Section</span>
-                        </button>
-                    </div>
-                </div>
-
-                {/* 2. LAYER ONE: Operational KPI Cards */}
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-                    {/* Active Sections */}
-                    <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200/80 dark:border-slate-800 shadow-2xs flex items-center justify-between">
-                        <div>
-                            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Active Sections</span>
-                            <p className="text-2xl font-black text-slate-900 dark:text-white tracking-tight mt-0.5">
-                                {stats.active_sections}
-                                <span className="text-xs font-semibold text-slate-400 dark:text-slate-500 ml-1.5">
-                                    / {stats.total_sections} total
-                                </span>
+                            <p className="text-xs font-medium text-white/80 mt-0.5">
+                                Manage academic sections by program and year level.
                             </p>
-                            <p className="text-[11px] font-medium text-slate-400 mt-0.5">Live student cohorts</p>
-                        </div>
-                        <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center shrink-0">
-                            <Layers className="w-5 h-5 text-[#0B3A67] dark:text-sky-400" />
                         </div>
                     </div>
 
-                    {/* Total Students */}
-                    <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200/80 dark:border-slate-800 shadow-2xs flex items-center justify-between">
-                        <div>
-                            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Total Students</span>
-                            <p className="text-2xl font-black text-slate-900 dark:text-white tracking-tight mt-0.5">
-                                {stats.total_students}
-                            </p>
-                            <p className="text-[11px] font-medium text-slate-400 mt-0.5">Across cohort sections</p>
-                        </div>
-                        <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center shrink-0">
-                            <Users className="w-5 h-5 text-slate-500" />
-                        </div>
-                    </div>
-
-                    {/* Ready for Scheduling */}
-                    <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200/80 dark:border-slate-800 shadow-2xs flex items-center justify-between">
-                        <div>
-                            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Ready for Scheduling</span>
-                            <p className="text-2xl font-black text-emerald-600 dark:text-emerald-400 tracking-tight mt-0.5">
-                                {stats.ready_sections}
-                                <span className="text-xs font-semibold text-slate-400 dark:text-slate-500 ml-1.5">
-                                    / {stats.total_sections} Ready
-                                </span>
-                            </p>
-                            <p className="text-[11px] font-medium text-slate-400 mt-0.5">All prerequisites valid</p>
-                        </div>
-                        <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0 border border-emerald-100 dark:border-emerald-900/40">
-                            <CheckCircle2 className="w-5 h-5" />
-                        </div>
-                    </div>
-
-                    {/* Needing Attention (Clickable to Filter) */}
-                    <button
-                        onClick={() => setSelectedReadinessFilter(selectedReadinessFilter === 'Needs Attention' ? 'all' : 'Needs Attention')}
-                        className={cn(
-                            'p-4 rounded-xl border text-left shadow-2xs flex items-center justify-between transition-all cursor-pointer',
-                            selectedReadinessFilter === 'Needs Attention'
-                                ? 'border-[#7B1113]/50 bg-[#7B1113]/10 dark:bg-[#7B1113]/20 ring-2 ring-[#7B1113]/30'
-                                : 'bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-800 hover:border-[#7B1113]/40'
-                        )}
-                    >
-                        <div>
-                            <div className="flex items-center gap-1.5">
-                                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Needs Attention</span>
-                                {selectedReadinessFilter === 'Needs Attention' && (
-                                    <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-[#7B1113] text-white">Filtered</span>
-                                )}
-                            </div>
-                            <p className="text-2xl font-black text-[#7B1113] dark:text-rose-400 tracking-tight mt-0.5">
-                                {stats.need_attention_sections}
-                                <span className="text-xs font-semibold text-slate-400 ml-1.5">Need attention</span>
-                            </p>
-                            <p className="text-[11px] font-medium text-[#7B1113]/80 dark:text-rose-300/80 mt-0.5">Click to filter hierarchy</p>
-                        </div>
-                        <div className="w-10 h-10 rounded-xl bg-[#7B1113]/10 text-[#7B1113] dark:text-rose-400 flex items-center justify-center shrink-0 border border-[#7B1113]/20">
-                            <AlertTriangle className="w-5 h-5" />
-                        </div>
-                    </button>
-                </div>
-
-                {/* 3. LAYER ONE: Compact Filter Control Bar */}
-                <div className="bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200/80 dark:border-slate-800 shadow-2xs flex flex-wrap items-center justify-between gap-2.5">
-                    <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[280px]">
-                        {/* Search Input */}
-                        <div className="relative flex-1 min-w-[200px] max-w-sm">
-                            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+                    <div className="flex flex-wrap items-center gap-2.5">
+                        <div className="relative w-full sm:w-72">
+                            <Search className="w-4 h-4 text-white/70 absolute left-3 top-1/2 -translate-y-1/2" />
                             <input
                                 type="text"
-                                placeholder="Search section code, adviser, remarks..."
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
-                                className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#0B3A67] focus:border-[#0B3A67] text-slate-800 dark:text-slate-200"
+                                placeholder="Search section, code, or program..."
+                                className="h-10 w-full rounded-xl border border-white/20 bg-white/10 backdrop-blur-sm pl-9 pr-3 text-xs text-white placeholder:text-white/65 focus:border-white/45 focus:outline-none"
                             />
                         </div>
 
-                        {/* Program Filter */}
-                        <select
-                            value={selectedProgramFilter}
-                            onChange={(e) => setSelectedProgramFilter(e.target.value)}
-                            className="bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-[#0B3A67]"
-                        >
-                            <option value="all">All Programs</option>
-                            {programs.map((p) => (
-                                <option key={p.id} value={p.id}>{p.code}</option>
-                            ))}
-                        </select>
-
-                        {/* Year Level Filter */}
-                        <select
-                            value={selectedYearFilter}
-                            onChange={(e) => setSelectedYearFilter(e.target.value)}
-                            className="bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-[#0B3A67]"
-                        >
-                            <option value="all">All Year Levels</option>
-                            <option value="1">1st Year</option>
-                            <option value="2">2nd Year</option>
-                            <option value="3">3rd Year</option>
-                            <option value="4">4th Year</option>
-                        </select>
-
-                        {/* Status Filter */}
-                        <select
-                            value={selectedStatusFilter}
-                            onChange={(e) => setSelectedStatusFilter(e.target.value)}
-                            className="bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-[#0B3A67]"
-                        >
-                            <option value="all">All Status</option>
-                            <option value="Active">Active</option>
-                            <option value="Planned">Planned</option>
-                            <option value="Inactive">Inactive</option>
-                            <option value="Closed">Closed</option>
-                        </select>
-
-                        {/* Readiness Filter */}
-                        <select
-                            value={selectedReadinessFilter}
-                            onChange={(e) => setSelectedReadinessFilter(e.target.value)}
-                            className={cn(
-                                'border rounded-lg px-2.5 py-1.5 text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#0B3A67]',
-                                selectedReadinessFilter !== 'all'
-                                    ? 'bg-[#0B3A67]/10 text-[#0B3A67] dark:text-sky-300 border-[#0B3A67]/30'
-                                    : 'bg-slate-50 dark:bg-slate-800/80 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
-                            )}
-                        >
-                            <option value="all">Readiness: All</option>
-                            <option value="Ready">Ready</option>
-                            <option value="Needs Attention">Needs Attention</option>
-                            <option value="Missing Offerings">Missing Offerings</option>
-                            <option value="Missing Faculty">Missing Faculty</option>
-                            <option value="Not Scheduled">Not Scheduled</option>
-                        </select>
-
-                        {/* Data Source Filter */}
-                        <select
-                            value={selectedSourceFilter}
-                            onChange={(e) => setSelectedSourceFilter(e.target.value)}
-                            className={cn(
-                                'border rounded-lg px-2.5 py-1.5 text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#0B3A67]',
-                                selectedSourceFilter !== 'all'
-                                    ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800'
-                                    : 'bg-slate-50 dark:bg-slate-800/80 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
-                            )}
-                        >
-                            <option value="all">Origin: All Sources</option>
-                            {sources.length > 0 ? (
-                                sources.map((src) => (
-                                    <option key={src} value={src}>{src}</option>
-                                ))
-                            ) : (
-                                <>
-                                    <option value="Manual Entry">Manual Entry</option>
-                                    <option value="Google Sheets (BSIT Class)">Google Sheets (BSIT Class)</option>
-                                    <option value="Google Sheets (BSIS Class)">Google Sheets (BSIS Class)</option>
-                                    <option value="CSV File Import">CSV File Import</option>
-                                </>
-                            )}
-                        </select>
-                    </div>
-
-                    {/* Clear Filters (Only visible when active) */}
-                    {hasActiveFilters && (
                         <button
-                            onClick={clearFilters}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors cursor-pointer"
+                            type="button"
+                            onClick={() => {
+                                handleProgramOrYearChange(activeProgramId || programs[0]?.id, 1);
+                                setIsCreateOpen(true);
+                            }}
+                            className="inline-flex h-10 items-center justify-center gap-1.5 px-4 text-xs font-bold text-[#0B3A67] bg-white hover:bg-white/95 rounded-xl shadow-xs transition-all cursor-pointer shrink-0"
                         >
-                            <X className="w-3.5 h-3.5" />
-                            <span>Clear Filters</span>
+                            <Plus className="w-4 h-4 stroke-[2.5]" />
+                            <span>Add Section</span>
                         </button>
-                    )}
+                    </div>
                 </div>
 
-                {/* 4. LAYER TWO: Collapsible Hierarchy (Program → Year Level → Section Workspace) */}
-                <div className="flex flex-col gap-4">
-                    {hierarchicalHierarchy.length === 0 ? (
-                        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-12 text-center text-slate-400">
-                            <Layers className="w-10 h-10 mx-auto mb-2 text-slate-300 dark:text-slate-700" />
-                            <p className="font-bold text-slate-600 dark:text-slate-300">No student cohort sections found</p>
-                            <p className="text-xs text-slate-400 mt-1">
-                                No sections matched your current filter selection. Try clearing filters or create a new section.
-                            </p>
-                            {hasActiveFilters && (
-                                <button
-                                    onClick={clearFilters}
-                                    className="mt-3 px-3 py-1.5 text-xs font-bold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-lg cursor-pointer"
-                                >
-                                    Reset Filters
-                                </button>
-                            )}
-                        </div>
-                    ) : (
-                        hierarchicalHierarchy.map(({ program, years, totalSections, totalStudents, issueCount }) => {
-                            const isProgCollapsed = !!collapsedPrograms[program.id];
+                {/* 2. Two-Pane Master-Detail Layout */}
+                {(() => {
+                    const q = searchTerm.trim().toLowerCase();
+                    const filteredAll = sections.filter((sec) => {
+                        if (!q) return true;
+                        return (
+                            sec.code.toLowerCase().includes(q) ||
+                            (sec.program?.code || '').toLowerCase().includes(q) ||
+                            (sec.program?.name || '').toLowerCase().includes(q)
+                        );
+                    });
 
-                            return (
-                                <div
-                                    key={program.id}
-                                    className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/80 dark:border-slate-800 shadow-2xs overflow-hidden transition-all"
-                                >
-                                    {/* Compact Program Header */}
-                                    <div
-                                        onClick={() => toggleProgramCollapse(program.id)}
-                                        className="px-4 py-3 bg-slate-50/80 dark:bg-slate-800/40 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between cursor-pointer hover:bg-slate-100/60 dark:hover:bg-slate-800/70 transition-colors select-none"
-                                    >
-                                        <div className="flex items-center gap-3">
-                                            <div className="w-5 h-5 flex items-center justify-center text-slate-400">
-                                                <ChevronDown
-                                                    className={cn('w-4 h-4 transition-transform duration-200', isProgCollapsed && '-rotate-90')}
-                                                />
-                                            </div>
-                                            <div className="flex flex-wrap items-center gap-2">
-                                                <span className="font-extrabold text-xs px-2.5 py-0.5 rounded-md bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 tracking-wide">
-                                                    {program.code}
-                                                </span>
-                                                <span className="font-bold text-xs sm:text-sm text-slate-800 dark:text-slate-200">
-                                                    {program.name}
-                                                </span>
-                                                <span className="text-slate-300 dark:text-slate-700">·</span>
-                                                <span className="text-xs text-slate-500 font-medium">
-                                                    {totalSections} {totalSections === 1 ? 'Section' : 'Sections'}
-                                                </span>
-                                                <span className="text-slate-300 dark:text-slate-700">·</span>
-                                                <span className="text-xs text-slate-500 font-medium">
-                                                    {totalStudents} Students
-                                                </span>
-                                                {issueCount > 0 ? (
-                                                    <>
-                                                        <span className="text-slate-300 dark:text-slate-700">·</span>
-                                                        <span className="text-xs font-bold text-amber-600 dark:text-amber-400 flex items-center gap-1">
-                                                            <AlertTriangle className="w-3.5 h-3.5" />
-                                                            <span>{issueCount} {issueCount === 1 ? 'Issue' : 'Issues'}</span>
-                                                        </span>
-                                                    </>
-                                                ) : (
-                                                    <>
-                                                        <span className="text-slate-300 dark:text-slate-700">·</span>
-                                                        <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                                                            <CheckCircle2 className="w-3.5 h-3.5" />
-                                                            <span>All Ready</span>
-                                                        </span>
-                                                    </>
-                                                )}
-                                            </div>
-                                        </div>
+                    const programCards = programs.map((prog) => {
+                        const progSecs = filteredAll.filter((s) => s.program_id === prog.id);
+                        return {
+                            ...prog,
+                            sectionCount: progSecs.length,
+                            studentCount: progSecs.reduce((acc, s) => acc + Number(s.population || 0), 0),
+                            sections: progSecs,
+                        };
+                    });
+
+                    const currentProgram =
+                        programCards.find((p) => p.id === activeProgramId) || programCards[0] || null;
+
+                    const yearLevels = [1, 2, 3, 4];
+                    const yearLabels: Record<number, string> = {
+                        1: '1st Year',
+                        2: '2nd Year',
+                        3: '3rd Year',
+                        4: '4th Year',
+                    };
+
+                    return (
+                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                            {/* Left Sidebar: Programs List */}
+                            <div className="lg:col-span-3 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 shadow-2xs space-y-3">
+                                <div className="flex items-center justify-between px-1">
+                                    <div className="flex items-center gap-2">
+                                        <span className="text-xs font-extrabold text-slate-800 dark:text-slate-100">
+                                            Programs
+                                        </span>
+                                        <span className="inline-flex items-center justify-center h-5 min-w-[20px] px-1.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                                            {programCards.length}
+                                        </span>
                                     </div>
+                                    <Filter className="w-3.5 h-3.5 text-slate-400" />
+                                </div>
 
-                                    {/* Collapsible Body: Year Levels */}
-                                    {!isProgCollapsed && (
-                                        <div className="p-4 space-y-5">
-                                            {years.map(({ year, sections: yearSections }) => {
-                                                const yearKey = `${program.id}-${year}`;
-                                                const isYearCollapsed = !!collapsedYears[yearKey];
+                                <div className="space-y-2">
+                                    {programCards.map((prog) => {
+                                        const isActive = currentProgram?.id === prog.id;
+                                        return (
+                                            <button
+                                                key={prog.id}
+                                                type="button"
+                                                onClick={() => setActiveProgramId(prog.id)}
+                                                className={cn(
+                                                    'w-full text-left rounded-xl border px-3 py-2.5 flex items-center justify-between gap-2 transition-all cursor-pointer',
+                                                    isActive
+                                                        ? 'bg-sky-50/90 dark:bg-sky-950/40 border-sky-200 dark:border-sky-800 border-l-4 border-l-[#0B3A67] shadow-2xs'
+                                                        : 'bg-white dark:bg-slate-900 border-slate-200/70 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                                                )}
+                                            >
+                                                <div className="flex items-center gap-2.5 min-w-0">
+                                                    <Folder
+                                                        className={cn(
+                                                            'w-4 h-4 shrink-0',
+                                                            isActive ? 'text-[#0B3A67] dark:text-sky-400' : 'text-slate-400'
+                                                        )}
+                                                    />
+                                                    <div className="min-w-0">
+                                                        <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                                                            {prog.code}
+                                                        </div>
+                                                        <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                                            {prog.name}
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                                <div className="flex items-center gap-1.5 shrink-0">
+                                                    <span className="inline-flex items-center justify-center min-w-[24px] h-5 px-1.5 rounded-full bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 text-[10px] font-bold text-slate-700 dark:text-slate-200">
+                                                        {prog.sectionCount}
+                                                    </span>
+                                                    <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                                                </div>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+
+                            {/* Right Detail Panel */}
+                            <div className="lg:col-span-9 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-2xs space-y-4">
+                                {currentProgram ? (
+                                    <>
+                                        {/* Program Header */}
+                                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">
+                                            <div className="flex items-start gap-3">
+                                                <div className="h-10 w-10 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0">
+                                                    <Folder className="w-5 h-5" />
+                                                </div>
+                                                <div>
+                                                    <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
+                                                        {currentProgram.code} — {currentProgram.name}
+                                                    </h2>
+                                                    <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                                                        <Layers className="w-3.5 h-3.5 text-slate-400" />
+                                                        <span>
+                                                            {currentProgram.sectionCount} Section{currentProgram.sectionCount === 1 ? '' : 's'}
+                                                        </span>
+                                                        <span>·</span>
+                                                        <span>{currentProgram.studentCount.toLocaleString()} Students</span>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <DropdownMenu>
+                                                <DropdownMenuTrigger asChild>
+                                                    <button
+                                                        type="button"
+                                                        className="inline-flex h-9 items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 shadow-2xs cursor-pointer"
+                                                    >
+                                                        <MoreVertical className="w-3.5 h-3.5 text-slate-500" />
+                                                        <span>Program Actions</span>
+                                                        <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                                                    </button>
+                                                </DropdownMenuTrigger>
+                                                <DropdownMenuContent align="end" className="w-52 rounded-xl p-1.5 text-xs">
+                                                    <DropdownMenuItem onClick={() => setIsBulkOpen(true)} className="cursor-pointer rounded-lg py-2">
+                                                        <Sparkles className="w-3.5 h-3.5 mr-2 text-[#0B3A67]" />
+                                                        <span>Bulk Create Sections</span>
+                                                    </DropdownMenuItem>
+                                                    <DropdownMenuItem onClick={() => setIsSyncModalOpen(true)} className="cursor-pointer rounded-lg py-2">
+                                                        <FileSpreadsheet className="w-3.5 h-3.5 mr-2 text-emerald-600" />
+                                                        <span>Sync Spreadsheet</span>
+                                                    </DropdownMenuItem>
+                                                    <DropdownMenuItem onClick={() => setIsCopyPreviousOpen(true)} className="cursor-pointer rounded-lg py-2">
+                                                        <Copy className="w-3.5 h-3.5 mr-2 text-slate-500" />
+                                                        <span>Copy Previous Semester</span>
+                                                    </DropdownMenuItem>
+                                                </DropdownMenuContent>
+                                            </DropdownMenu>
+                                        </div>
+
+                                        {/* Collapsible Year-Level Accordions */}
+                                        <div className="space-y-3">
+                                            {yearLevels.map((yr) => {
+                                                const yrSections = currentProgram.sections.filter((s) => Number(s.year_level) === yr);
+                                                const yrStudents = yrSections.reduce((acc, s) => acc + Number(s.population || 0), 0);
+                                                const isExpanded = q !== '' ? yrSections.length > 0 : !!expandedYears[yr];
 
                                                 return (
-                                                    <div key={year} className="space-y-3">
-                                                        {/* Collapsible Year Level Row */}
-                                                        <div
-                                                            onClick={() => toggleYearCollapse(yearKey)}
-                                                            className="flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-300 py-1.5 px-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer select-none transition-colors border-l-2 border-[#0B3A67]"
+                                                    <div
+                                                        key={yr}
+                                                        className="rounded-xl border border-slate-200/80 dark:border-slate-800 overflow-hidden bg-white dark:bg-slate-900"
+                                                    >
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => toggleYearExpand(yr)}
+                                                            className={cn(
+                                                                'w-full flex items-center justify-between px-4 py-3 text-left transition-colors cursor-pointer',
+                                                                isExpanded
+                                                                    ? 'bg-sky-50/80 dark:bg-sky-950/30 border-b border-slate-200/70 dark:border-slate-800'
+                                                                    : 'bg-slate-50/60 dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                                                            )}
                                                         >
-                                                            <div className="flex items-center gap-2">
-                                                                <ChevronDown
-                                                                    className={cn('w-3.5 h-3.5 text-slate-400 transition-transform duration-200', isYearCollapsed && '-rotate-90')}
-                                                                />
-                                                                <span className="tracking-wide">
-                                                                    {year === 1 ? '1st Year' : year === 2 ? '2nd Year' : year === 3 ? '3rd Year' : `${year}th Year`}
+                                                            <div className="flex items-center gap-2.5">
+                                                                <Folder className="w-4 h-4 text-[#0B3A67] dark:text-sky-400" />
+                                                                <span className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">
+                                                                    {yearLabels[yr] || `Year ${yr}`}
                                                                 </span>
                                                             </div>
-                                                            <span className="text-[11px] font-semibold text-slate-400">
-                                                                {yearSections.length} {yearSections.length === 1 ? 'Section' : 'Sections'}
-                                                            </span>
-                                                        </div>
+                                                            <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
+                                                                <span className="font-semibold">
+                                                                    {yrSections.length} Section{yrSections.length === 1 ? '' : 's'} · {yrStudents.toLocaleString()} Students
+                                                                </span>
+                                                                {isExpanded ? (
+                                                                    <ChevronUp className="w-4 h-4 text-slate-500" />
+                                                                ) : (
+                                                                    <ChevronDown className="w-4 h-4 text-slate-400" />
+                                                                )}
+                                                            </div>
+                                                        </button>
 
-                                                        {/* 5. Section Cards Grid */}
-                                                        {!isYearCollapsed && (
-                                                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 pl-2">
-                                                                {yearSections.map((sec) => {
-                                                                    const isReady = sec.readiness_status === 'Ready';
-                                                                    const checks = sec.readiness_checks;
-
-                                                                    return (
-                                                                        <div
-                                                                            key={sec.id}
-                                                                            className={cn(
-                                                                                'rounded-xl border p-4 bg-white dark:bg-slate-900 flex flex-col justify-between transition-all hover:shadow-xs relative',
-                                                                                !isReady
-                                                                                    ? 'border-amber-200 dark:border-amber-900/60 bg-amber-50/10 dark:bg-amber-950/10'
-                                                                                    : 'border-slate-200/90 dark:border-slate-800 hover:border-amber-300 dark:hover:border-amber-700'
-                                                                            )}
-                                                                        >
-                                                                            <div>
-                                                                                {/* Top Bar: Section Code & Status */}
-                                                                                <div className="flex items-start justify-between gap-2">
-                                                                                    <div>
-                                                                                        <h3 className="text-base font-extrabold text-slate-900 dark:text-white tracking-tight">
+                                                        {isExpanded && (
+                                                            <div className="p-4">
+                                                                {yrSections.length === 0 ? (
+                                                                    <p className="text-xs text-slate-400 italic text-center py-4">
+                                                                        No sections in {yearLabels[yr]}.
+                                                                    </p>
+                                                                ) : (
+                                                                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+                                                                        {yrSections.map((sec) => (
+                                                                            <div
+                                                                                key={sec.id}
+                                                                                onClick={() => {
+                                                                                    setViewingSection(sec);
+                                                                                    setDetailTab('overview');
+                                                                                }}
+                                                                                className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/90 p-3.5 hover:border-sky-300 dark:hover:border-sky-700 hover:shadow-xs transition-all cursor-pointer space-y-2.5"
+                                                                            >
+                                                                                <div className="flex items-center justify-between gap-2">
+                                                                                    <div className="flex items-center gap-2 min-w-0">
+                                                                                        <GraduationCap className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" />
+                                                                                        <span className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white truncate">
                                                                                             {sec.code}
-                                                                                        </h3>
-                                                                                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                                                                                            {sec.actual_count || sec.population} students · {sec.curriculum?.version_name || 'No Curriculum'}
-                                                                                        </p>
-                                                                                    </div>
-
-                                                                                    <div className="flex items-center gap-1.5 flex-wrap justify-end">
-                                                                                        {getSectionSourceBadge(sec.source)}
-                                                                                        <span
-                                                                                            className={cn(
-                                                                                                'px-2 py-0.5 rounded-full text-[10px] font-bold border uppercase tracking-wider',
-                                                                                                sec.status === 'Active'
-                                                                                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300'
-                                                                                                    : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-400'
-                                                                                            )}
-                                                                                        >
-                                                                                            {sec.status}
                                                                                         </span>
-
+                                                                                    </div>
+                                                                                    <div onClick={(e) => e.stopPropagation()}>
                                                                                         <DropdownMenu>
                                                                                             <DropdownMenuTrigger asChild>
-                                                                                                <button className="p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">
+                                                                                                <button
+                                                                                                    type="button"
+                                                                                                    aria-label="Section actions"
+                                                                                                    className="h-7 w-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                                                                                >
                                                                                                     <MoreVertical className="w-3.5 h-3.5" />
                                                                                                 </button>
                                                                                             </DropdownMenuTrigger>
-                                                                                            <DropdownMenuContent align="end" className="w-40 text-xs">
-                                                                                                <DropdownMenuItem onClick={() => {
-                                                                                                    setViewingSection(sec);
-                                                                                                    setDetailTab('overview');
-                                                                                                }}>
+                                                                                            <DropdownMenuContent align="end" className="w-44 rounded-xl p-1.5 text-xs">
+                                                                                                <DropdownMenuItem
+                                                                                                    onClick={() => {
+                                                                                                        setViewingSection(sec);
+                                                                                                        setDetailTab('overview');
+                                                                                                    }}
+                                                                                                    className="cursor-pointer rounded-lg py-1.5"
+                                                                                                >
                                                                                                     <Eye className="w-3.5 h-3.5 mr-2 text-slate-500" />
-                                                                                                    Open Section
+                                                                                                    <span>View Details</span>
                                                                                                 </DropdownMenuItem>
-                                                                                                <DropdownMenuItem onClick={() => handleOpenEdit(sec)}>
+                                                                                                <DropdownMenuItem
+                                                                                                    onClick={() => handleOpenEdit(sec)}
+                                                                                                    className="cursor-pointer rounded-lg py-1.5"
+                                                                                                >
                                                                                                     <Edit className="w-3.5 h-3.5 mr-2 text-slate-500" />
-                                                                                                    Edit Section
-                                                                                                </DropdownMenuItem>
-                                                                                                <DropdownMenuItem onClick={() => handleGenerateOfferings(sec)}>
-                                                                                                    <RefreshCw className="w-3.5 h-3.5 mr-2 text-amber-500" />
-                                                                                                    Sync Offerings
+                                                                                                    <span>Edit Section</span>
                                                                                                 </DropdownMenuItem>
                                                                                                 <DropdownMenuItem
                                                                                                     onClick={() => setDeletingSection(sec)}
-                                                                                                    className="text-red-600 focus:text-red-600 focus:bg-red-50 dark:focus:bg-red-950/40"
+                                                                                                    className="cursor-pointer rounded-lg py-1.5 text-red-600"
                                                                                                 >
-                                                                                                    <Trash2 className="w-3.5 h-3.5 mr-2 text-red-600" />
-                                                                                                    Delete
+                                                                                                    <Trash2 className="w-3.5 h-3.5 mr-2 text-red-500" />
+                                                                                                    <span>Delete</span>
                                                                                                 </DropdownMenuItem>
                                                                                             </DropdownMenuContent>
                                                                                         </DropdownMenu>
                                                                                     </div>
                                                                                 </div>
 
-                                                                                {/* Compact Readiness Strip */}
-                                                                                <div className="mt-3.5 p-2.5 rounded-lg bg-slate-50/80 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 space-y-1.5 text-xs">
-                                                                                    <div className="flex items-center justify-between text-[11px] font-bold text-slate-500 dark:text-slate-400 pb-1 border-b border-slate-200/60 dark:border-slate-800">
-                                                                                        <span>Readiness</span>
-                                                                                        <span
-                                                                                            className={cn(
-                                                                                                'font-bold',
-                                                                                                isReady ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'
-                                                                                            )}
-                                                                                        >
-                                                                                            {sec.readiness_status}
-                                                                                        </span>
-                                                                                    </div>
-
-                                                                                    {/* Check 1: Course Offerings */}
-                                                                                    <div className="flex items-center gap-1.5 text-[11px]">
-                                                                                        {checks?.required_offerings_complete ? (
-                                                                                            <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                                                                                        ) : (
-                                                                                            <AlertCircle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                                                                                        )}
-                                                                                        <span className="text-slate-700 dark:text-slate-300">
-                                                                                            {sec.offerings_count} / {sec.expected_offerings_count || sec.offerings_count || 0} Offerings
-                                                                                        </span>
-                                                                                    </div>
-
-                                                                                    {/* Check 2: Faculty Assigned */}
-                                                                                    <div className="flex items-center gap-1.5 text-[11px]">
-                                                                                        {checks?.faculty_loading_complete ? (
-                                                                                            <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                                                                                        ) : (
-                                                                                            <AlertCircle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                                                                                        )}
-                                                                                        <span className="text-slate-700 dark:text-slate-300">
-                                                                                            {sec.faculty_assigned_count} / {sec.offerings_count} Faculty Assigned
-                                                                                        </span>
-                                                                                    </div>
-
-                                                                                    {/* Check 3: Scheduled Sessions */}
-                                                                                    <div className="flex items-center gap-1.5 text-[11px]">
-                                                                                        {checks?.schedule_complete ? (
-                                                                                            <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                                                                                        ) : (
-                                                                                            <AlertCircle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                                                                                        )}
-                                                                                        <span className="text-slate-700 dark:text-slate-300">
-                                                                                            {sec.scheduled_count} / {sec.offerings_count} Scheduled
-                                                                                        </span>
-                                                                                    </div>
+                                                                                <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                                                                                    <span className="inline-flex items-center gap-1">
+                                                                                        <Users className="w-3 h-3 text-slate-400" />
+                                                                                        {sec.population || 0} Students
+                                                                                    </span>
+                                                                                    <span>·</span>
+                                                                                    <span className="inline-flex items-center gap-1 truncate">
+                                                                                        <Calendar className="w-3 h-3 text-slate-400" />
+                                                                                        {sec.curriculum?.version_name || currentPeriod?.name || 'Active Curriculum'}
+                                                                                    </span>
                                                                                 </div>
 
-                                                                                {/* Adviser */}
-                                                                                <div className="mt-2.5 text-[11px] flex items-center gap-1.5 text-slate-600 dark:text-slate-300 truncate">
-                                                                                    <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                                                                                    <span className="truncate">
-                                                                                        Adviser: <strong className="font-semibold text-slate-800 dark:text-slate-200">{sec.adviser?.full_name || 'None Assigned'}</strong>
+                                                                                <div>
+                                                                                    <span
+                                                                                        className={cn(
+                                                                                            'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold',
+                                                                                            sec.status === 'Active'
+                                                                                                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                                                                                                : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                                                                                        )}
+                                                                                    >
+                                                                                        <span
+                                                                                            className={cn(
+                                                                                                'h-1.5 w-1.5 rounded-full',
+                                                                                                sec.status === 'Active' ? 'bg-emerald-500' : 'bg-slate-400'
+                                                                                            )}
+                                                                                        />
+                                                                                        {sec.status}
                                                                                     </span>
                                                                                 </div>
                                                                             </div>
-
-                                                                            {/* Card Bottom Action */}
-                                                                            <div className="mt-3.5 pt-2.5 border-t border-slate-100 dark:border-slate-800">
-                                                                                <button
-                                                                                    onClick={() => {
-                                                                                        setViewingSection(sec);
-                                                                                        setDetailTab('overview');
-                                                                                    }}
-                                                                                    className={cn(
-                                                                                        'w-full py-1.5 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer',
-                                                                                        isReady
-                                                                                            ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200'
-                                                                                            : 'bg-gradient-to-r from-[#0B3A67] to-[#7B1113] hover:opacity-95 text-white shadow-2xs'
-                                                                                    )}
-                                                                                >
-                                                                                    <span>{isReady ? 'Open Section' : 'Resolve Issues'}</span>
-                                                                                    <ChevronRight className="w-3.5 h-3.5" />
-                                                                                </button>
-                                                                            </div>
-                                                                        </div>
-                                                                    );
-                                                                })}
+                                                                        ))}
+                                                                    </div>
+                                                                )}
                                                             </div>
                                                         )}
                                                     </div>
                                                 );
                                             })}
                                         </div>
-                                    )}
-                                </div>
-                            );
-                        })
-                    )}
-                </div>
+                                    </>
+                                ) : (
+                                    <div className="py-12 text-center text-xs text-slate-400 italic">
+                                        No programs found.
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    );
+                })()}
 
                 {/* 6. LAYER THREE: Proper Section Workspace / Drawer Dialog */}
                 <Dialog open={!!viewingSection} onOpenChange={(open) => !open && setViewingSection(null)}>
