@@ -397,14 +397,14 @@ class ExamMonitoringController extends Controller
             $record = ExamSchedule::updateOrCreate(
                 [
                     'academic_period_id' => $currentPeriod?->id,
-                    'faculty_id' => $rs->faculty_id,
-                    'course_code' => $rs->course_code ?: 'COURSE',
-                    'section' => $rs->section ?: 'General',
+                    'room_schedule_id' => $rs->id,
                     'exam_type' => $examType,
                 ],
                 [
+                    'faculty_id' => $rs->faculty_id,
+                    'course_code' => $rs->course_code ?: 'COURSE',
+                    'section' => $rs->section ?: 'General',
                     'program_id' => $rs->faculty?->program_id ?? $programIdFilter,
-                    'room_schedule_id' => $rs->id,
                     'course_title' => $rs->course_title ?: ($rs->course_code ?: 'Course'),
                     'component_type' => 'Laboratory',
                     'exam_date' => $examDate,
