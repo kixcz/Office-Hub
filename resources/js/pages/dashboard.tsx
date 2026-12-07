@@ -397,11 +397,11 @@ export default function SuperAdminDashboard({
                     </div>
 
                     {/* Content Layer */}
-                    <div className="relative z-10 p-6 md:p-8 lg:p-9 flex flex-col justify-between min-h-[300px] gap-6">
+                    <div className="relative z-10 p-6 md:p-7 flex flex-col justify-between min-h-[255px] gap-6">
                         {/* Top: Brand Logo & Title Header */}
-                        <div className="flex items-start gap-5 sm:gap-6 max-w-4xl">
+                        <div className="flex items-start gap-5 max-w-4xl">
                             {/* Prominent Golden/College Logo in rounded frosted white box */}
-                            <div className="w-18 h-18 sm:w-20 sm:h-20 rounded-2xl bg-white p-2.5 shadow-xl border border-white/40 flex items-center justify-center shrink-0">
+                            <div className="w-20 h-20 rounded-2xl bg-white p-2.5 shadow-xl border border-white/40 flex items-center justify-center shrink-0">
                                 <img
                                     src={activeCollege?.logo_url || '/CIDS_Logo.png'}
                                     alt={collegeCode}
@@ -409,37 +409,40 @@ export default function SuperAdminDashboard({
                                 />
                             </div>
 
+                            {/* Subtle Vertical Divider */}
+                            <div className="hidden sm:block w-px h-20 bg-white/15 shrink-0 mt-0.5" />
+
                             {/* Headline & Subtitle */}
                             <div className="min-w-0">
-                                <span className="text-xs sm:text-sm font-black tracking-widest uppercase text-sky-300 block">
+                                <span className="text-xs font-extrabold tracking-widest uppercase text-sky-400 block">
                                     {collegeCode}
                                 </span>
-                                <h1 className="text-2xl sm:text-3xl md:text-4xl font-extrabold text-white tracking-tight leading-tight mt-0.5">
+                                <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight leading-tight mt-0.5">
                                     Performance Dashboard
                                 </h1>
                                 <div className="flex items-center gap-2 mt-1.5 text-xs sm:text-sm text-sky-100/90 font-medium">
-                                    <span className="w-2 h-2 rounded-full border border-sky-300/80 inline-block" />
+                                    <span className="w-2 h-2 rounded-full border border-sky-300/80 inline-block shrink-0" />
                                     <span>{activeCollege?.name || 'College of Information and Digital Sciences'}</span>
                                 </div>
-                                <p className="text-xs sm:text-[13px] text-white/80 font-normal mt-3 max-w-2xl leading-relaxed">
+                                <p className="text-xs text-white/75 font-normal mt-2.5 max-w-2xl leading-relaxed">
                                     {dashboardSubtitle}
                                 </p>
                             </div>
                         </div>
 
                         {/* Bottom: Modern Glassmorphic Persistent Filter Pill Bar */}
-                        <div className="rounded-2xl bg-black/35 backdrop-blur-md border border-white/15 p-3.5 sm:p-4 shadow-xl flex flex-wrap items-center justify-between gap-3">
-                            <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 flex-1 min-w-0">
+                        <div className="rounded-2xl bg-slate-950/45 backdrop-blur-md border border-white/15 px-3 py-2.5 shadow-xl flex flex-wrap xl:flex-nowrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap xl:flex-nowrap items-center gap-2 flex-1 min-w-0">
                                 {/* Academic Year Filter Pill */}
-                                <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/20 transition-all text-xs">
-                                    <Calendar className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-                                    <span className="text-[11px] font-bold text-white/70">Academic Year</span>
+                                <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/10 border border-white/15 transition-all text-xs shrink-0">
+                                    <Calendar className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                                    <span className="text-[11px] font-semibold text-white/80 whitespace-nowrap">Academic Year</span>
                                     <div className="relative">
                                         <select
                                             value={academicYear}
                                             onChange={(e) => handleAcademicYearChange(e.target.value)}
                                             aria-label="Filter by Academic Year"
-                                            className="appearance-none bg-white text-slate-900 border-none text-xs font-black rounded-lg pl-2.5 pr-6 py-1 shadow-xs cursor-pointer focus:ring-2 focus:ring-sky-400"
+                                            className="appearance-none bg-white text-slate-900 border-none text-[11px] font-bold rounded-full pl-2.5 pr-6 py-1 shadow-xs cursor-pointer focus:ring-2 focus:ring-sky-400"
                                         >
                                             {uniqueAcademicYears.map((ay) => (
                                                 <option key={ay} value={ay}>
@@ -447,20 +450,20 @@ export default function SuperAdminDashboard({
                                                 </option>
                                             ))}
                                         </select>
-                                        <ChevronDown className="w-3 h-3 text-slate-600 absolute right-1.5 top-2 pointer-events-none" />
+                                        <ChevronDown className="w-3 h-3 text-slate-600 absolute right-2 top-1.5 pointer-events-none" />
                                     </div>
                                 </div>
 
                                 {/* Semester Filter Pill */}
-                                <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/20 transition-all text-xs">
-                                    <Layers className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-                                    <span className="text-[11px] font-bold text-white/70">Semester</span>
+                                <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/10 border border-white/15 transition-all text-xs shrink-0">
+                                    <Layers className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                                    <span className="text-[11px] font-semibold text-white/80 whitespace-nowrap">Semester</span>
                                     <div className="relative">
                                         <select
                                             value={semester}
                                             onChange={(e) => handleSemesterChange(e.target.value)}
                                             aria-label="Filter by Semester"
-                                            className="appearance-none bg-white text-slate-900 border-none text-xs font-black rounded-lg pl-2.5 pr-6 py-1 shadow-xs cursor-pointer focus:ring-2 focus:ring-sky-400"
+                                            className="appearance-none bg-white text-slate-900 border-none text-[11px] font-bold rounded-full pl-2.5 pr-6 py-1 shadow-xs cursor-pointer focus:ring-2 focus:ring-sky-400"
                                         >
                                             {(semestersForCurrentYear.length > 0 ? semestersForCurrentYear : ['1st Semester', '2nd Semester']).map((sem) => (
                                                 <option key={sem} value={sem}>
@@ -468,14 +471,14 @@ export default function SuperAdminDashboard({
                                                 </option>
                                             ))}
                                         </select>
-                                        <ChevronDown className="w-3 h-3 text-slate-600 absolute right-1.5 top-2 pointer-events-none" />
+                                        <ChevronDown className="w-3 h-3 text-slate-600 absolute right-2 top-1.5 pointer-events-none" />
                                     </div>
                                 </div>
 
                                 {/* Program Filter Pill */}
-                                <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/20 transition-all text-xs">
-                                    <LayoutGrid className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-                                    <span className="text-[11px] font-bold text-white/70">Program</span>
+                                <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/10 border border-white/15 transition-all text-xs shrink-0">
+                                    <LayoutGrid className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                                    <span className="text-[11px] font-semibold text-white/80 whitespace-nowrap">Program</span>
                                     <div className="relative">
                                         <select
                                             value={programId}
@@ -486,7 +489,7 @@ export default function SuperAdminDashboard({
                                                 handleFilterChange({ program_id: val, faculty_id: 'all' });
                                             }}
                                             aria-label="Filter by Program"
-                                            className="appearance-none bg-white text-slate-900 border-none text-xs font-black rounded-lg pl-2.5 pr-6 py-1 shadow-xs cursor-pointer focus:ring-2 focus:ring-sky-400 max-w-[140px] truncate"
+                                            className="appearance-none bg-white text-slate-900 border-none text-[11px] font-bold rounded-full pl-2.5 pr-6 py-1 shadow-xs cursor-pointer focus:ring-2 focus:ring-sky-400 max-w-[125px] truncate"
                                         >
                                             <option value="all">All Programs</option>
                                             {available_programs.map((p) => (
