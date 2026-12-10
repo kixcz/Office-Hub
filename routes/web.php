@@ -44,6 +44,7 @@ use App\Http\Controllers\Schedule\MeetingController;
 use App\Http\Controllers\Schedule\SemesterScheduleController;
 use App\Http\Controllers\ScheduleReconciliationController;
 use App\Http\Controllers\SectionManagementController;
+use App\Http\Controllers\StudentEnrollmentController;
 use App\Http\Controllers\TaskController;
 use App\Http\Controllers\Tv\CustomSlideController;
 use App\Http\Controllers\Tv\PlaylistController;
@@ -457,6 +458,14 @@ Route::middleware(['auth'])->group(function () {
     Route::post('/courses/auto-align-instructors', [CourseController::class, 'autoAlignInstructors'])->name('courses.auto-align-instructors');
     Route::post('/courses/{course}/assign-instructor', [CourseController::class, 'assignInstructor'])->name('courses.assign-instructor');
     Route::resource('courses', CourseController::class);
+
+    // Academic Structure: Student Enrollment
+    Route::prefix('student-enrollment')->name('student-enrollment.')->group(function () {
+        Route::get('/', [StudentEnrollmentController::class, 'index'])->name('index');
+        Route::post('/preview-csv', [StudentEnrollmentController::class, 'previewCsv'])->name('preview-csv');
+        Route::post('/publish-import', [StudentEnrollmentController::class, 'publishImport'])->name('publish-import');
+        Route::post('/{enrollment}/confirm-campus', [StudentEnrollmentController::class, 'confirmCampus'])->name('confirm-campus');
+    });
 
     // Academic Structure: Sections (Student Cohorts)
     Route::post('/sections/sync-sheets', [SectionManagementController::class, 'syncSheets'])->name('sections.sync-sheets');

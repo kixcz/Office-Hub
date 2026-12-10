@@ -76,6 +76,7 @@ import TvLayout from '@/layouts/tv-layout';
 import { cn, localDateString, longTodayLabel } from '@/lib/utils';
 import { SpotlightSlideHero } from '@/components/spotlight-slide-hero';
 import { CustomContentSlideHero } from '@/components/custom-slide-hero';
+import { SlideCampusEnrollment, SlideEnrollmentOverview } from '@/components/tv/enrollment-slides';
 
 const FADE_MS = 500;
 
@@ -130,7 +131,7 @@ export default function TvDisplay({ slides, data, current_term, settings, channe
 
     const toggleDark = () => {
         setIsDark((prev) => {
-            const next = !prev;c
+            const next = !prev;
             if (typeof window !== 'undefined') {
                 localStorage.setItem('officehub_tv_theme', next ? 'dark' : 'light');
             }
@@ -280,6 +281,10 @@ export default function TvDisplay({ slides, data, current_term, settings, channe
                 {!currentSlide.is_spotlight && (currentSlide.type === SLIDE_TYPES.six || currentSlide.type.includes('Class Monitoring') || currentSlide.type.includes('Faculty Attendance')) && <SlideSix data={data.slide6} isDark={isDark} isPaused={isPaused} />}
                 {!currentSlide.is_spotlight && currentSlide.type === SLIDE_TYPES.seven && <SlideSeven data={data.slide7} isDark={isDark} />}
                 {!currentSlide.is_spotlight && currentSlide.type === 'Exam Monitoring' && <SlideExamMonitoring data={data.exam_monitoring} isDark={isDark} />}
+                {!currentSlide.is_spotlight && currentSlide.type === 'Lab Monitoring' && <SlideLabMonitoring data={data.lab_monitoring} isDark={isDark} />}
+                {!currentSlide.is_spotlight && currentSlide.type === 'Enrollment Overview' && <SlideEnrollmentOverview data={data.student_enrollment} isDark={isDark} />}
+                {!currentSlide.is_spotlight && currentSlide.type === 'Enrollment Main Campus' && <SlideCampusEnrollment data={data.student_enrollment?.main_campus} periodLabel={data.student_enrollment?.period_label} isDark={isDark} />}
+                {!currentSlide.is_spotlight && currentSlide.type === 'Enrollment Sta. Cruz Campus' && <SlideCampusEnrollment data={data.student_enrollment?.sta_cruz_campus} periodLabel={data.student_enrollment?.period_label} isDark={isDark} />}
                 {!currentSlide.is_spotlight && currentSlide.type === SLIDE_TYPES.eight && <SlideEight data={data.slide8} isDark={isDark} />}
                 {!currentSlide.is_spotlight && (currentSlide.type === SLIDE_TYPES.nine || currentSlide.type.includes('Compliance Tracker')) && <SlideNine data={data.slide9} isDark={isDark} />}
                 {!currentSlide.is_spotlight && (currentSlide.type === SLIDE_TYPES.ten || currentSlide.type.includes('Tasks & Projects') || currentSlide.type.includes('Tasks and Projects')) && <SlideTen data={data.slide10} isDark={isDark} />}
@@ -7590,3 +7595,181 @@ function SlideExamMonitoring({ data, isDark = false }: { data?: any; isDark?: bo
         </div>
     );
 }
+
+/* ============================================================================
+   DEDICATED SLIDE: LAB MONITORING (College-Scoped, Read-Only TV Grid)
+   ============================================================================ */
+function SlideLabMonitoring({ data, isDark = false }: { data?: any; isDark?: boolean }) {
+    const rooms: any[] = Array.isArray(data?.rooms) ? data.rooms : [];
+    const collegeCode: string = data?.college_code || 'CIDS';
+    const todayLabel: string = data?.today_label || '';
+    const kpis = data?.kpis || { total_rooms: rooms.length, in_session: 0, available: rooms.length };
+
+    const surface = isDark
+        ? 'bg-slate-900/95 border-slate-800 text-slate-100'
+        : 'bg-white border-slate-200/90 text-slate-900';
+
+    return (
+        <div
+            className={`w-full h-full flex flex-col p-5 gap-4 overflow-hidden ${
+                isDark ? 'bg-slate-950 text-slate-100' : 'bg-[#F2F5F9] text-slate-900'
+            }`}
+        >
+            {/* Header */}
+            <div className="flex items-center justify-between gap-4 shrink-0">
+                <div>
+                    <div className="flex items-center gap-3 flex-wrap">
+                        <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-extrabold tracking-wide bg-[#0B3A67] text-white shadow-2xs">
+                            {collegeCode}
+                        </span>
+                        <h2 className="text-2xl font-black tracking-tight text-slate-900 dark:text-white">
+                            Classroom &amp; Laboratory Monitoring
+                        </h2>
+                    </div>
+                    {todayLabel && (
+                        <p className="mt-1 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                            Live room utilization &amp; active laboratory sessions · {todayLabel}
+                        </p>
+                    )}
+                </div>
+
+                <div className="flex items-center gap-2.5 shrink-0">
+                    <div className={`rounded-2xl border px-4 py-2 flex items-center gap-2.5 shadow-2xs ${surface}`}>
+                        <span className="h-2.5 w-2.5 rounded-full bg-emerald-500 animate-pulse" />
+                        <div>
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                In Session
+                            </div>
+                            <div className="text-lg font-black leading-tight text-emerald-600 dark:text-emerald-400">
+                                {kpis.in_session}
+                            </div>
+                        </div>
+                    </div>
+                    <div className={`rounded-2xl border px-4 py-2 shadow-2xs ${surface}`}>
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            Available
+                        </div>
+                        <div className="text-lg font-black leading-tight text-slate-900 dark:text-white">
+                            {kpis.available}
+                        </div>
+                    </div>
+                    <div className={`rounded-2xl border px-4 py-2 shadow-2xs ${surface}`}>
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            Total Rooms
+                        </div>
+                        <div className="text-lg font-black leading-tight text-slate-900 dark:text-white">
+                            {kpis.total_rooms}
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            {/* Room / Lab Bento Grid (Read-Only, No Monitor Button) */}
+            {rooms.length === 0 ? (
+                <div className={`flex-1 rounded-2xl border flex flex-col items-center justify-center p-8 text-center shadow-sm ${surface}`}>
+                    <p className="text-lg font-extrabold">No classroom or laboratory rooms configured.</p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                        Rooms and schedules assigned to {collegeCode} will appear here automatically.
+                    </p>
+                </div>
+            ) : (
+                <div className="flex-1 min-h-0 overflow-y-auto grid grid-cols-3 gap-3.5 content-start pr-1">
+                    {rooms.slice(0, 12).map((room: any) => (
+                        <div
+                            key={room.room_name}
+                            className={`rounded-2xl border p-4 flex flex-col justify-between gap-3 shadow-2xs ${
+                                room.is_in_session
+                                    ? isDark
+                                        ? 'bg-emerald-950/30 border-emerald-700/70'
+                                        : 'bg-white border-emerald-300 ring-1 ring-emerald-200/70'
+                                    : surface
+                            }`}
+                        >
+                            {/* Top: Room Name & Status Pill */}
+                            <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                    <span className="h-8 w-8 rounded-xl bg-[#0B3A67]/10 dark:bg-sky-950/60 text-[#0B3A67] dark:text-sky-400 flex items-center justify-center shrink-0">
+                                        <MapPin className="h-4 w-4" />
+                                    </span>
+                                    <div className="min-w-0">
+                                        <h3 className="text-sm font-black text-slate-900 dark:text-white truncate">
+                                            {room.room_name}
+                                        </h3>
+                                        <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                                            {room.today_count} class{room.today_count === 1 ? '' : 'es'} today
+                                        </p>
+                                    </div>
+                                </div>
+
+                                <span
+                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-extrabold shrink-0 ${
+                                        room.is_in_session
+                                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300'
+                                            : room.status === 'Upcoming'
+                                                ? 'bg-sky-100 text-sky-800 dark:bg-sky-950/70 dark:text-sky-300'
+                                                : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                                    }`}
+                                >
+                                    <span
+                                        className={`h-1.5 w-1.5 rounded-full ${
+                                            room.is_in_session
+                                                ? 'bg-emerald-500 animate-pulse'
+                                                : room.status === 'Upcoming'
+                                                    ? 'bg-sky-500'
+                                                    : 'bg-slate-400'
+                                        }`}
+                                    />
+                                    {room.status}
+                                </span>
+                            </div>
+
+                            {/* Middle: Active or Upcoming Class Info */}
+                            {room.course_code ? (
+                                <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 p-2.5 space-y-1">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                                            {room.course_code}
+                                            {room.section ? ` · ${room.section}` : ''}
+                                        </span>
+                                        {room.time_range && (
+                                            <span className="text-[10px] font-mono font-semibold text-slate-500 dark:text-slate-400 shrink-0">
+                                                {room.time_range}
+                                            </span>
+                                        )}
+                                    </div>
+                                    {room.course_title && (
+                                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                            {room.course_title}
+                                        </p>
+                                    )}
+                                </div>
+                            ) : (
+                                <div className="rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-dashed border-slate-200 dark:border-slate-700 p-3 text-center text-[11px] text-slate-400">
+                                    No scheduled classes for today
+                                </div>
+                            )}
+
+                            {/* Bottom: Faculty Avatar & Name */}
+                            <div className="flex items-center gap-2.5 pt-1 border-t border-slate-100 dark:border-slate-800">
+                                <ExamFacultyAvatar
+                                    name={room.faculty_name || 'Available'}
+                                    avatar={room.faculty_avatar}
+                                    size="sm"
+                                />
+                                <div className="min-w-0">
+                                    <div className="text-[9px] uppercase tracking-wider font-bold text-slate-400">
+                                        {room.is_in_session ? 'Current Instructor' : room.faculty_name ? 'Next Instructor' : 'Room Status'}
+                                    </div>
+                                    <div className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                                        {room.faculty_name || 'Open / Available'}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            )}
+        </div>
+    );
+}
+

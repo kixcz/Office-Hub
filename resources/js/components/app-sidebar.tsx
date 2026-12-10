@@ -88,6 +88,7 @@ const adminNavGroups: NavGroup[] = [
         title: 'ACADEMIC STRUCTURE',
         items: [
             { title: 'Programs & Curriculum', url: '/programs', icon: GraduationCap, description: 'Degree programs and curriculum versions.' },
+            { title: 'Student Enrollment', url: '/student-enrollment', icon: Users, description: 'Term enrollment roster, CSV imports, and campus headcounts.' },
             { title: 'Courses', url: '/courses', icon: BookOpen, description: 'Subject catalog and syllabus definitions.' },
             { title: 'Sections', url: '/sections', icon: Layers, description: 'Class sections and student cohort batches.' },
             { title: 'Course Offerings', url: '/course-offerings', icon: CalendarDays, description: 'Term subject offerings and load allocation.' },

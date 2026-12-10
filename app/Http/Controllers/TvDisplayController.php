@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Schedule\CalendarController;
+use App\Models\AcademicPeriod;
 use App\Models\Activity;
 use App\Models\Announcement;
 use App\Models\College;
@@ -17,7 +18,9 @@ use App\Models\Program;
 use App\Models\Requirement;
 use App\Models\Room;
 use App\Models\RoomSchedule;
+use App\Models\Section;
 use App\Models\SpotlightSlide;
+use App\Models\StudentEnrollment;
 use App\Models\Submission;
 use App\Models\Task;
 use App\Models\TravelOrder;
@@ -25,6 +28,7 @@ use App\Models\TvCleaningSchedule;
 use App\Models\TvDevice;
 use App\Models\TvSetting;
 use App\Models\TvSlide;
+use App\Services\Enrollment\StudentEnrollmentImportService;
 use App\Services\PortalContextService;
 use App\Services\Tv\ExamWeekBannerService;
 use Carbon\Carbon;
@@ -1856,11 +1860,318 @@ class TvDisplayController extends Controller
             ]);
         }
 
+        // Dedicated Lab Monitoring Slide Data (strictly scoped to this college, read-only for TV)
+        $nowManila = Carbon::now('Asia/Manila');
+        $todayDayName = $nowManila->format('l');
+        $labCollegeRoomNames = $collegeId
+            ? Room::where('college_id', $collegeId)
+                ->get(['room_name', 'room_code'])
+                ->flatMap(fn ($r) => array_filter([$r->room_name, $r->room_code]))
+                ->unique()
+                ->values()
+                ->all()
+            : [];
+
+        $labRoomSchedules = RoomSchedule::with(['faculty:id,first_name,last_name,program_id,profile_picture'])
+            ->when(! empty($examCollegeProgramIds) || ! empty($labCollegeRoomNames), function ($q) use ($examCollegeProgramIds, $labCollegeRoomNames) {
+                $q->where(function ($sq) use ($examCollegeProgramIds, $labCollegeRoomNames) {
+                    if (! empty($examCollegeProgramIds)) {
+                        $sq->whereHas('faculty', fn ($fq) => $fq->whereIn('program_id', $examCollegeProgramIds));
+                    }
+                    if (! empty($labCollegeRoomNames)) {
+                        $sq->orWhereIn('room_name', $labCollegeRoomNames);
+                    }
+                });
+            })
+            ->orderBy('room_name')
+            ->orderBy('start_time')
+            ->get();
+
+        $allLabRooms = $labRoomSchedules->pluck('room_name')
+            ->merge($labCollegeRoomNames)
+            ->filter()
+            ->unique()
+            ->sort()
+            ->values();
+
+        $labRoomCards = $allLabRooms->map(function (string $roomName) use ($labRoomSchedules, $todayDayName, $nowManila): array {
+            $todaySlots = $labRoomSchedules
+                ->filter(fn ($rs) => strcasecmp((string) $rs->room_name, $roomName) === 0
+                    && strcasecmp((string) $rs->day_of_week, $todayDayName) === 0)
+                ->sortBy('start_time')
+                ->values();
+
+            $activeSlot = $todaySlots->first(function ($rs) use ($nowManila): bool {
+                if (! $rs->start_time || ! $rs->end_time) {
+                    return false;
+                }
+                $start = Carbon::parse($nowManila->toDateString().' '.$rs->start_time, 'Asia/Manila');
+                $end = Carbon::parse($nowManila->toDateString().' '.$rs->end_time, 'Asia/Manila');
+
+                return $nowManila->between($start, $end);
+            });
+
+            $nextSlot = $todaySlots->first(function ($rs) use ($nowManila): bool {
+                if (! $rs->start_time) {
+                    return false;
+                }
+                $start = Carbon::parse($nowManila->toDateString().' '.$rs->start_time, 'Asia/Manila');
+
+                return $start->greaterThan($nowManila);
+            });
+
+            $displaySlot = $activeSlot ?? $nextSlot ?? $todaySlots->first();
+            $startStr = $displaySlot?->start_time ? Carbon::parse($displaySlot->start_time)->format('g:i A') : null;
+            $endStr = $displaySlot?->end_time ? Carbon::parse($displaySlot->end_time)->format('g:i A') : null;
+
+            return [
+                'room_name' => $roomName,
+                'status' => $activeSlot ? 'In Session' : ($nextSlot ? 'Upcoming' : 'Available'),
+                'is_in_session' => (bool) $activeSlot,
+                'today_count' => $todaySlots->count(),
+                'course_code' => $displaySlot?->course_code ?: null,
+                'course_title' => $displaySlot?->course_title ?: null,
+                'section' => $displaySlot?->section ?: null,
+                'time_range' => ($startStr && $endStr) ? "{$startStr} – {$endStr}" : null,
+                'faculty_name' => $displaySlot?->faculty
+                    ? trim("{$displaySlot->faculty->first_name} {$displaySlot->faculty->last_name}")
+                    : ($displaySlot?->instructor ?: null),
+                'faculty_avatar' => $displaySlot?->faculty?->photo_url,
+            ];
+        })->values()->all();
+
+        $labMonitoringSlideData = [
+            'college_code' => $targetCollegeCode ?? 'CIDS',
+            'today_label' => $nowManila->format('l, M j, Y'),
+            'kpis' => [
+                'total_rooms' => count($labRoomCards),
+                'in_session' => collect($labRoomCards)->where('is_in_session', true)->count(),
+                'available' => collect($labRoomCards)->where('is_in_session', false)->count(),
+            ],
+            'rooms' => $labRoomCards,
+        ];
+
+        if ($slides instanceof Collection && ! $slides->contains(fn ($s) => ($s['type'] ?? $s->type ?? '') === 'Lab Monitoring')) {
+            $slides = $slides->push([
+                'id' => 9902,
+                'title' => 'Lab Monitoring',
+                'type' => 'Lab Monitoring',
+                'duration_seconds' => 18,
+                'is_active' => true,
+                'order' => 100,
+            ]);
+        }
+
+        // Dedicated Student Enrollment TV Slides (DSSC Overview, Main Campus, Sta. Cruz Campus)
+        $activeEnrollmentPeriod = AcademicPeriod::current() ?? AcademicPeriod::latest('id')->first();
+        $enrollmentPeriodLabel = $activeEnrollmentPeriod
+            ? "{$activeEnrollmentPeriod->academic_year} · {$activeEnrollmentPeriod->semester}"
+            : 'Current Academic Period';
+
+        $enrollmentRows = $activeEnrollmentPeriod
+            ? StudentEnrollment::with(['student:id,gender,birthdate', 'program:id,code,name'])
+                ->where('academic_period_id', $activeEnrollmentPeriod->id)
+                ->get()
+            : collect();
+
+        $effectiveCampusFn = fn ($e): string => $e->confirmed_campus ?: $e->campus;
+        $dsscTotal = $enrollmentRows->pluck('student_id')->unique()->count();
+        $mainRows = $enrollmentRows->filter(fn ($e) => $effectiveCampusFn($e) === StudentEnrollmentImportService::CAMPUS_MAIN);
+        $staCruzRows = $enrollmentRows->filter(fn ($e) => $effectiveCampusFn($e) === StudentEnrollmentImportService::CAMPUS_STA_CRUZ);
+
+        $mainTotal = $mainRows->pluck('student_id')->unique()->count();
+        $staCruzTotal = $staCruzRows->pluck('student_id')->unique()->count();
+        $hasMain = $mainTotal > 0;
+        $hasStaCruz = $staCruzTotal > 0;
+
+        $freshmenTotal = $enrollmentRows->where('year_level', 1)->pluck('student_id')->unique()->count();
+        $continuingTotal = max(0, $dsscTotal - $freshmenTotal);
+        $maleTotal = $enrollmentRows->filter(fn ($e) => strtoupper((string) ($e->student?->gender ?? '')) === 'M')->pluck('student_id')->unique()->count();
+        $femaleTotal = $enrollmentRows->filter(fn ($e) => strtoupper((string) ($e->student?->gender ?? '')) === 'F')->pluck('student_id')->unique()->count();
+
+        $byProgram = $enrollmentRows
+            ->groupBy(fn ($e) => $e->course_label ?: ($e->program_code ?: 'Unknown'))
+            ->map(function ($group, $label) use ($dsscTotal): array {
+                $count = $group->pluck('student_id')->unique()->count();
+                $first = $group->first();
+
+                return [
+                    'code' => (string) $label,
+                    'name' => $first?->program?->name ?? (string) $label,
+                    'count' => $count,
+                    'pct' => $dsscTotal > 0 ? round(($count / $dsscTotal) * 100, 1) : 0,
+                ];
+            })
+            ->sortByDesc('count')
+            ->values()
+            ->all();
+
+        $yearLabels = [1 => '1st Year', 2 => '2nd Year', 3 => '3rd Year', 4 => '4th Year'];
+        $byYear = [];
+        foreach ($yearLabels as $yr => $yrLabel) {
+            $cnt = $enrollmentRows->where('year_level', $yr)->pluck('student_id')->unique()->count();
+            $byYear[] = [
+                'year' => $yr,
+                'label' => $yrLabel,
+                'count' => $cnt,
+                'pct' => $dsscTotal > 0 ? round(($cnt / $dsscTotal) * 100, 1) : 0,
+            ];
+        }
+
+        $topProgram = $byProgram[0] ?? null;
+        $topYear = collect($byYear)->sortByDesc('count')->first();
+        $totalSectionsCount = Section::count();
+
+        $resolveAgeFn = function ($e): ?float {
+            if (is_numeric($e->reported_age) && (float) $e->reported_age > 0) {
+                return (float) $e->reported_age;
+            }
+            if ($e->student?->birthdate) {
+                try {
+                    return (float) Carbon::parse($e->student->birthdate)->age;
+                } catch (\Throwable) {
+                    return null;
+                }
+            }
+
+            return null;
+        };
+
+        $buildCampusPayload = function (string $name, $rows) use ($dsscTotal, $yearLabels, $resolveAgeFn): array {
+            $campusTotal = $rows->pluck('student_id')->unique()->count();
+            $campusMale = $rows->filter(fn ($e) => strtoupper((string) ($e->student?->gender ?? '')) === 'M')->pluck('student_id')->unique()->count();
+            $campusFemale = $rows->filter(fn ($e) => strtoupper((string) ($e->student?->gender ?? '')) === 'F')->pluck('student_id')->unique()->count();
+            $campusAges = $rows->map($resolveAgeFn)->filter(fn ($a) => $a !== null && $a > 0);
+            $campusAvgAge = $campusAges->isNotEmpty() ? round((float) $campusAges->avg(), 1) : null;
+
+            $years = $rows->pluck('year_level')->filter()->unique()->sort()->values()->all();
+            if (empty($years)) {
+                $years = [1, 2, 3, 4];
+            }
+
+            $matrix = $rows
+                ->groupBy(fn ($e) => $e->course_label ?: ($e->program_code ?: 'Unknown'))
+                ->map(function ($group, $label) use ($years): array {
+                    $byYear = [];
+                    foreach ($years as $y) {
+                        $byYear[$y] = $group->where('year_level', $y)->pluck('student_id')->unique()->count();
+                    }
+
+                    return [
+                        'program' => $label,
+                        'by_year' => $byYear,
+                        'total' => $group->pluck('student_id')->unique()->count(),
+                    ];
+                })
+                ->sortByDesc('total')
+                ->values()
+                ->all();
+
+            $yearBreakdown = [];
+            foreach ($years as $y) {
+                $yrRows = $rows->where('year_level', $y);
+                $yrTotal = $yrRows->pluck('student_id')->unique()->count();
+                $yrMale = $yrRows->filter(fn ($e) => strtoupper((string) ($e->student?->gender ?? '')) === 'M')->pluck('student_id')->unique()->count();
+                $yrFemale = $yrRows->filter(fn ($e) => strtoupper((string) ($e->student?->gender ?? '')) === 'F')->pluck('student_id')->unique()->count();
+                $yrAges = $yrRows->map($resolveAgeFn)->filter(fn ($a) => $a !== null && $a > 0);
+
+                $yearBreakdown[] = [
+                    'year' => $y,
+                    'label' => $yearLabels[$y] ?? "Year {$y}",
+                    'total' => $yrTotal,
+                    'pct' => $campusTotal > 0 ? round(($yrTotal / $campusTotal) * 100, 1) : 0,
+                    'male' => $yrMale,
+                    'female' => $yrFemale,
+                    'avg_age' => $yrAges->isNotEmpty() ? round((float) $yrAges->avg(), 1) : null,
+                ];
+            }
+
+            $topProg = $matrix[0] ?? null;
+            $topYr = collect($yearBreakdown)->sortByDesc('total')->first();
+            $freshmen = $rows->where('year_level', 1)->pluck('student_id')->unique()->count();
+
+            return [
+                'name' => $name,
+                'total' => $campusTotal,
+                'share_pct' => $dsscTotal > 0 ? round(($campusTotal / $dsscTotal) * 100, 1) : 0,
+                'male_total' => $campusMale,
+                'male_pct' => $campusTotal > 0 ? round(($campusMale / $campusTotal) * 100, 1) : 0,
+                'female_total' => $campusFemale,
+                'female_pct' => $campusTotal > 0 ? round(($campusFemale / $campusTotal) * 100, 1) : 0,
+                'avg_age' => $campusAvgAge,
+                'matrix' => [
+                    'years' => $years,
+                    'rows' => $matrix,
+                ],
+                'year_breakdown' => $yearBreakdown,
+                'highlights' => [
+                    'top_program' => $topProg
+                        ? [
+                            'code' => $topProg['program'],
+                            'count' => $topProg['total'],
+                            'pct' => $campusTotal > 0 ? round(($topProg['total'] / $campusTotal) * 100, 1) : 0,
+                        ]
+                        : null,
+                    'top_year' => $topYr,
+                    'freshmen_count' => $freshmen,
+                    'freshmen_pct' => $campusTotal > 0 ? round(($freshmen / $campusTotal) * 100, 1) : 0,
+                ],
+            ];
+        };
+
+        $studentEnrollmentSlideData = [
+            'college_code' => $targetCollegeCode ?? 'CIDS',
+            'period_label' => $enrollmentPeriodLabel,
+            'dssc_total' => $dsscTotal,
+            'freshmen_total' => $freshmenTotal,
+            'freshmen_pct' => $dsscTotal > 0 ? round(($freshmenTotal / $dsscTotal) * 100, 1) : 0,
+            'continuing_total' => $continuingTotal,
+            'continuing_pct' => $dsscTotal > 0 ? round(($continuingTotal / $dsscTotal) * 100, 1) : 0,
+            'male_total' => $maleTotal,
+            'male_pct' => $dsscTotal > 0 ? round(($maleTotal / $dsscTotal) * 100, 1) : 0,
+            'female_total' => $femaleTotal,
+            'female_pct' => $dsscTotal > 0 ? round(($femaleTotal / $dsscTotal) * 100, 1) : 0,
+            'has_both_campuses' => $hasMain && $hasStaCruz,
+            'scope_notice' => ($hasMain && ! $hasStaCruz)
+                ? 'Main Campus only'
+                : ((! $hasMain && $hasStaCruz) ? 'Sta. Cruz Campus only' : null),
+            'by_program' => $byProgram,
+            'by_year' => $byYear,
+            'highlights' => [
+                'top_campus' => $mainTotal >= $staCruzTotal
+                    ? ['name' => 'Main Campus', 'count' => $mainTotal, 'pct' => $dsscTotal > 0 ? round(($mainTotal / $dsscTotal) * 100, 1) : 0]
+                    : ['name' => 'Sta. Cruz Campus', 'count' => $staCruzTotal, 'pct' => $dsscTotal > 0 ? round(($staCruzTotal / $dsscTotal) * 100, 1) : 0],
+                'top_program' => $topProgram,
+                'top_year' => $topYear,
+            ],
+            'main_campus' => $buildCampusPayload('Main Campus', $mainRows),
+            'sta_cruz_campus' => $buildCampusPayload('Sta. Cruz Campus', $staCruzRows),
+        ];
+
+        foreach ([
+            ['id' => 9903, 'title' => 'DSSC Enrollment at a Glance', 'type' => 'Enrollment Overview', 'order' => 101],
+            ['id' => 9904, 'title' => 'Main Campus Enrollment', 'type' => 'Enrollment Main Campus', 'order' => 102],
+            ['id' => 9905, 'title' => 'Sta. Cruz Campus Enrollment', 'type' => 'Enrollment Sta. Cruz Campus', 'order' => 103],
+        ] as $enSlide) {
+            if ($slides instanceof Collection && ! $slides->contains(fn ($s) => ($s['type'] ?? $s->type ?? '') === $enSlide['type'])) {
+                $slides = $slides->push([
+                    'id' => $enSlide['id'],
+                    'title' => $enSlide['title'],
+                    'type' => $enSlide['type'],
+                    'duration_seconds' => 16,
+                    'is_active' => true,
+                    'order' => $enSlide['order'],
+                ]);
+            }
+        }
+
         return [
             'settings' => $settings,
             'slides' => $slides,
             'data' => [
                 'exam_monitoring' => $examMonitoringSlideData,
+                'lab_monitoring' => $labMonitoringSlideData,
+                'student_enrollment' => $studentEnrollmentSlideData,
                 'slide1' => [
                     'announcements' => $activeAnnouncements,
                     'todays_schedule' => $todaysSchedule,
